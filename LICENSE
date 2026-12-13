@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party components shipped with CurioTV:
-
-- Xray-core (libxray.so, geoip.dat) — MPL-2.0
-  https://github.com/XTLS/Xray-core/blob/main/LICENSE
-  Redistributions of libxray.so must keep its MPL-2.0 notice.
-
-- AndroidX AppCompat, AndroidX WebKit — Apache License 2.0
-  https://www.apache.org/licenses/LICENSE-2.0

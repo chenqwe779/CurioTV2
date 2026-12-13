@@ -136,9 +136,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 
 本项目以 MIT 授权，见 [LICENSE](LICENSE)。
 
-随包分发的第三方组件：
+随包分发的第三方组件（Xray-core 的 MPL-2.0、AndroidX 与 Gradle Wrapper 的 Apache-2.0）
+各自的条款同样适用，逐条列在 [NOTICE.md](NOTICE.md)。
 
-- **Xray-core**（`libxray.so`、`geoip.dat`）— MPL-2.0，<https://github.com/XTLS/Xray-core>
-- **AndroidX AppCompat / WebKit** — Apache-2.0
-
-`libxray.so` 的再分发需保留其 MPL-2.0 声明。
+`libxray.so` 是以独立进程（`ProcessBuilder` exec）方式使用的，没有链接进本项目代码，
+所以它的 MPL-2.0 传染范围不涉及本项目其余部分；再分发二进制时保留其声明并提供上述
+源码获取方式即可。
