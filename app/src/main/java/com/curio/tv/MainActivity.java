@@ -173,6 +173,19 @@ public class MainActivity extends AppCompatActivity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable hideToast = () -> toast.setVisibility(View.GONE);
+
+    // ---------- 手柄 ----------
+    /** 摇杆死区：手柄放着不动也会漂 ±0.05，留 0.2 才不会自己慢慢爬。 */
+    private static final float STICK_DEAD = 0.20f;
+    /** 摇杆推到底时的速度（像素/秒）。1.2 秒能扫过 1080p 整屏，客厅里够用。 */
+    private static final float STICK_SPEED = 1100f;
+    private float stickX = 0f, stickY = 0f;     // 左摇杆：推光标
+    private float hatX = 0f, hatY = 0f;         // 十字键（走 HAT 轴的那种手柄）
+    private float wheelY = 0f;                  // 右摇杆：滚页面
+    private float lastLt = 0f, lastRt = 0f;     // 扳机：翻页
+    private boolean padTicking = false;
+    private long lastPadTick = 0L;
+    private int padTicks = 0;
     /** 工具条闲置后自动收起，保持页面干净。（在 onCreate 里赋值，避免字段自引用） */
     private Runnable autoHideBar;
 
@@ -221,6 +234,175 @@ public class MainActivity extends AppCompatActivity {
 
         // 启动两秒后静默看一眼有没有新版本，不打扰使用
         ui.postDelayed(this::autoCheckOnce, 2000);
+
+        // 手柄：插上就能用，不用设置
+        hookGamepad();
+
+        // 调试用：am start -n com.curio.tv/.MainActivity -e pad "0.9,-0.4"
+        // 没手柄的机器上用这个推一下摇杆，看光标有没有动。
+        try {
+            String pad = getIntent() == null ? null : getIntent().getStringExtra("pad");
+            if (pad != null && pad.contains(",")) {
+                String[] xy = pad.split(",");
+                stickX = Float.parseFloat(xy[0].trim());
+                stickY = Float.parseFloat(xy[1].trim());
+                startPadTick();
+                ui.postDelayed(() -> Log.d("CurioPad", "cursor after pad = " + px + "," + py), 700);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    // =====================================================================
+    //  手柄（Android 标准输入设备，走 dispatchGenericMotionEvent）
+    // =====================================================================
+    /**
+     * 左右摇杆 / 十字键 / 扳机 / A 键都接上。
+     * 用 dispatchGenericMotionEvent 而不是自己轮询设备，是因为手柄插拔时
+     * 系统会自动把事件送到当前窗口，不用管设备 id。
+     */
+    private void hookGamepad() {
+        // 手柄的确定键走 KeyEvent（KEYCODE_BUTTON_A = 96），本来就会被 dispatchKeyEvent 收到，
+        // 这里只要保证光标模式下它等价于 DPAD_CENTER，见 dispatchKeyEvent 里的映射。
+        try {
+            root.setFocusableInTouchMode(true);
+            root.requestFocus();
+        } catch (Throwable ignored) { }
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        boolean handled = readPad(e);
+        return handled || super.dispatchGenericMotionEvent(e);
+    }
+
+    /** 把一次手柄摇杆事件记下来；真正移动光标交给 tickPad() 按帧推进。 */
+    private boolean readPad(MotionEvent e) {
+        int src = e.getSource();
+        if ((src & android.view.InputDevice.SOURCE_JOYSTICK) == 0
+                && (src & android.view.InputDevice.SOURCE_GAMEPAD) == 0) {
+            return false;
+        }
+        float x = axis(e, MotionEvent.AXIS_X);
+        float y = axis(e, MotionEvent.AXIS_Y);
+        float hx = axis(e, MotionEvent.AXIS_HAT_X);
+        float hy = axis(e, MotionEvent.AXIS_HAT_Y);
+        float rx = axis(e, MotionEvent.AXIS_RX);
+        float ry = axis(e, MotionEvent.AXIS_RY);
+        // 有些手柄把右摇杆报成 Z / RZ
+        if (rx == 0f && ry == 0f) { rx = axis(e, MotionEvent.AXIS_Z); ry = axis(e, MotionEvent.AXIS_RZ); }
+        float lt = axis(e, MotionEvent.AXIS_LTRIGGER);
+        float rt = axis(e, MotionEvent.AXIS_RTRIGGER);
+        // 老手柄把扳机报成 BRAKE / GAS
+        if (lt == 0f) lt = axis(e, MotionEvent.AXIS_BRAKE);
+        if (rt == 0f) rt = axis(e, MotionEvent.AXIS_GAS);
+
+        stickX = dead(x, STICK_DEAD);
+        stickY = dead(y, STICK_DEAD);
+        hatX = dead(hx, 0.5f);
+        hatY = dead(hy, 0.5f);
+        wheelY = dead(ry, STICK_DEAD);
+
+        // 扳机越过 0.6 算一次翻页，然后要松回 0.3 以下才允许下一次
+        if (lt > 0.6f && lastLt <= 0.6f) pageByPad(-1);
+        if (rt > 0.6f && lastRt <= 0.6f) pageByPad(1);
+        lastLt = lt;
+        lastRt = rt;
+
+        startPadTick();
+        // 面板/键盘开着的时候摇杆和十字键要留给系统做焦点导航，别吃掉
+        if (keyboardOpen || overlayOpen()) return wheelY != 0f;
+        // 摇杆一直在动也要吃掉事件，否则焦点会自己乱跳
+        return stickX != 0f || stickY != 0f || hatX != 0f || hatY != 0f
+                || wheelY != 0f || lt > 0.3f || rt > 0.3f;
+    }
+
+    private float axis(MotionEvent e, int code) {
+        if (e.getDevice() == null) return 0f;
+        android.view.InputDevice.MotionRange r = e.getDevice().getMotionRange(code);
+        return r == null ? 0f : e.getAxisValue(code);
+    }
+
+    private float dead(float v, float t) {
+        if (Math.abs(v) < t) return 0f;
+        // 出死区后重新归一化，避免「刚过死区就慢得像没动」
+        float s = v < 0 ? -1f : 1f;
+        return s * Math.min(1f, (Math.abs(v) - t) / (1f - t));
+    }
+
+    /** 摇杆是连续的，用 60fps 的 tick 推进；松手后自动停。 */
+    private void startPadTick() {
+        if (padTicking) return;
+        padTicking = true;
+        lastPadTick = android.os.SystemClock.uptimeMillis();
+        ui.post(padTick);
+    }
+
+    private final Runnable padTick = new Runnable() {
+        @Override
+        public void run() {
+            long now = android.os.SystemClock.uptimeMillis();
+            float dt = Math.min(0.05f, (now - lastPadTick) / 1000f);   // 卡顿时别一下跳太远
+            lastPadTick = now;
+            boolean alive = false;
+
+            float dx = (stickX + hatX) * STICK_SPEED * dt;
+            float dy = (stickY + hatY) * STICK_SPEED * dt;
+            if (dx != 0f || dy != 0f) {
+                alive = true;
+                if (keyboardOpen || overlayOpen()) {
+                    // 面板/键盘开着时摇杆不推光标，改成焦点导航由系统处理
+                } else {
+                    int w = screenW(), h = screenH();
+                    px = Math.max(2f, Math.min(w - 4f, px + dx));
+                    py = Math.max(2f, Math.min(h - 4f, py + dy));
+                    applyCursorVisible();
+                    edgeScrollHome();
+                }
+            }
+
+            if (wheelY != 0f) {
+                alive = true;
+                int step = Math.round(wheelY * 900f * dt);
+                if (step != 0) {
+                    if (pageVisible && web != null) {
+                        if (step > 0) web.pageDown(false); else web.pageUp(false);
+                    } else {
+                        home.smoothScrollBy(0, step);
+                    }
+                }
+            }
+
+            if (alive) {
+                if (++padTicks % 20 == 0) Log.d("CurioPad", "tick " + padTicks + " at " + px + "," + py);
+                ui.postDelayed(this, 16);
+            } else {
+                padTicking = false;
+            }
+        }
+    };
+
+    private void pageByPad(int dir) {
+        if (pageVisible && web != null) {
+            if (dir < 0) web.pageUp(false); else web.pageDown(false);
+        } else {
+            home.smoothScrollBy(0, dir * dp(180));
+        }
+    }
+
+    /** 光标推到首页上下边缘时顺手滚页面，跟方向键那套保持一致。 */
+    private void edgeScrollHome() {
+        if (pageVisible || home.getVisibility() != View.VISIBLE) return;
+        int h = screenH();
+        if (py < h * 0.22f) home.smoothScrollBy(0, -dp(28));
+        else if (py > h * 0.80f) home.smoothScrollBy(0, dp(28));
+    }
+
+    private void cycleCursor() {
+        cursorOn = !cursorOn;
+        prefs.cursor(cursorOn);
+        applyCursorVisible();
+        updateTiles();
+        showToast(cursorOn ? "光标已开启" : "光标已关闭，方向键滚动网页");
     }
 
     private void bindViews() {
@@ -1000,13 +1182,7 @@ public class MainActivity extends AppCompatActivity {
             showToast("搜索默认 " + ENGINE_NAME[prefs.engine()]);
         });
         menuUa.setOnClickListener(v -> cycleUa());
-        menuCursor.setOnClickListener(v -> {
-            cursorOn = !cursorOn;
-            prefs.cursor(cursorOn);
-            applyCursorVisible();
-            updateTiles();
-            showToast(cursorOn ? "光标已开启" : "光标已关闭，方向键滚动网页");
-        });
+        menuCursor.setOnClickListener(v -> cycleCursor());
         menuAdBlock.setOnClickListener(v -> {
             prefs.adBlock(!prefs.adBlock());
             updateTiles();
@@ -2346,6 +2522,51 @@ public class MainActivity extends AppCompatActivity {
         if (kc == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) goBack();
             return true;
+        }
+
+        // 手柄按键：A 当确定键、B 当返回、START 呼出工具条，L1/R1 翻页
+        switch (kc) {
+            case KeyEvent.KEYCODE_BUTTON_A:
+                // 转成一次确定键走同一条路径（长按呼出工具条的逻辑也一致）
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (!centerHeld) {
+                        centerHeld = true;
+                        pressStartedOnHome = !pageVisible;
+                        pressUrl = web == null ? null : web.getUrl();
+                        clickAtCursor();
+                        ui.postDelayed(centerLongPress, 600);
+                    }
+                } else {
+                    ui.removeCallbacks(centerLongPress);
+                    centerHeld = false;
+                    centerLongFired = false;
+                }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                if (action == KeyEvent.ACTION_UP) goBack();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_START:
+                if (action == KeyEvent.ACTION_UP) {
+                    if (pageVisible) {
+                        if (topbar.getVisibility() == View.VISIBLE) hideBar();
+                        else { showBar(); addr.requestFocus(); }
+                    } else {
+                        toggleMenu();
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                if (action == KeyEvent.ACTION_DOWN) { pageByPad(-1); return true; }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                if (action == KeyEvent.ACTION_DOWN) { pageByPad(1); return true; }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_X:
+                if (action == KeyEvent.ACTION_UP) { cycleCursor(); return true; }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                if (action == KeyEvent.ACTION_UP) { setHomeVisible(true); hideBar(); return true; }
+                return true;
         }
 
         // 一次确定键只算一次操作：按住不放产生的后续 repeat 全部吞掉，

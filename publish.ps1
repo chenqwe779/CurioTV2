@@ -17,8 +17,8 @@ param(
     [string]$Token = "",
     [string]$Owner = "chenqwe779",
     [string]$Repo = "CurioTV2",
-    [string]$Tag = "v1.0",
-    [string]$Dist = "dist",
+    [string]$Tag = "v1.3",
+    [string]$Dist = "dist16",
     [string]$Proxy = "http://127.0.0.1:7897"
 )
 

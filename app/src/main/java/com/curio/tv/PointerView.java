@@ -13,9 +13,9 @@ import android.view.View;
  * 叠在最上层的虚拟光标。本身不接收触摸、不抢焦点，
  * 只负责把遥控器挪出来的那个点画成一个箭头。
  *
- * 尺寸按屏幕密度换算：电视 1080p 上 density 通常是 2.0，
- * 早期版本写死 22 像素，在客厅三米外看基本等于没有 —— 现在按 dp 放大，
- * 并且加一圈深色描边，白底网页上也看得清。
+ * 尺寸按屏幕密度换算：电视 1080p 上 density 通常是 2.0。
+ * 1.2 之前是 26dp（约 52px），压在网页上太挡视线；1.3 收到 13dp（约 26px），
+ * 同时把描边收细，靠高对比而不是靠体积来保证三米外看得见。
  */
 public class PointerView extends View {
 
@@ -27,18 +27,18 @@ public class PointerView extends View {
 
     private float x = 0f, y = 0f;
     private boolean visible = false;
-    /** 箭头长度（像素），按 density 算好，最小 44。 */
-    private float size = 44f;
+    /** 箭头长度（像素），按 density 算好，最小 22。 */
+    private float size = 22f;
 
     public PointerView(Context c, AttributeSet a) {
         super(c, a);
         float d = c.getResources().getDisplayMetrics().density;
         if (d <= 0f) d = 1f;
-        size = Math.max(44f, 26f * d);
+        size = Math.max(22f, 13f * d);
 
         halo.setColor(Color.parseColor("#CC000000"));
         halo.setStyle(Paint.Style.STROKE);
-        halo.setStrokeWidth(Math.max(7f, size * 0.20f));
+        halo.setStrokeWidth(Math.max(3f, size * 0.22f));
         halo.setStrokeJoin(Paint.Join.ROUND);
 
         fill.setColor(Color.WHITE);
@@ -46,7 +46,7 @@ public class PointerView extends View {
 
         stroke.setColor(Color.parseColor("#5EE1C4"));
         stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(Math.max(4f, size * 0.09f));
+        stroke.setStrokeWidth(Math.max(2f, size * 0.11f));
         stroke.setStrokeJoin(Paint.Join.ROUND);
 
         setClickable(false);

@@ -4,7 +4,7 @@
 
 - 包名 `com.curio.tv`，minSdk 21 / targetSdk 34
 - Android TV（Leanback）与普通 Android 设备都能装
-- 当前版本 1.2（versionCode 3）
+- 当前版本 1.3（versionCode 4）
 - 安装包在 [Releases](https://github.com/chenqwe779/CurioTV2/releases)，完整使用说明见 [docs/USAGE.md](docs/USAGE.md)
 
 ![首页](docs/screenshots/home.png)
@@ -13,9 +13,10 @@
 
 电视浏览器大多是把手机浏览器塞进电视：字体小、点不动、没光标、地址栏要一根一根按方向键选字符。CuRio TV 的做法反过来：
 
-- **屏幕上有真实箭头光标**。方向键推动光标，确定键在光标位置点击，所以网页里任何位置的链接、按钮、输入框都能点到，不用为电视重排网页。
+- **屏幕上有真实箭头光标**（很小，不遮字）。方向键或手柄推动光标，确定键在光标位置点击，所以网页里任何位置的链接、按钮、输入框都能点到，不用为电视重排网页。
 - **一套大按键键盘**。点输入框弹的是应用自己画的键盘（数字 / 字母 / 符号 / 空格 / 退格 / 清空），不弹系统输入法，遥控器走得动。键盘顶部有一行青色回显，实时显示你在打什么。
 - **工具条自动收起**。`MENU` 键或长按确定呼出，闲置 6 秒自动隐去，不挡页面。
+- **手柄插上就能用**。左摇杆 / 十字键推动光标，A 单击、长按呼菜单，B 返回，X 开关光标，Y 回首页，L1 / R1 和扳机翻页，START 呼出工具条。不用映射、不用设置。
 - **VPN 是内置的**。不是让你另装代理 App，而是在应用里选节点、建隧道、分流（国外走节点、国内直连），浏览器流量真的从节点出去。
 
 ## 装哪个包
@@ -78,7 +79,7 @@ app/src/main/
 ├── java/com/curio/tv/
 │   ├── MainActivity.java         首页、工具条、菜单、标签、键盘、各面板（主文件，约 2600 行）
 │   ├── Prefs.java                SharedPreferences("curio") 的读写封装
-│   ├── PointerView.java          屏幕箭头光标（方向键推、确定键点）
+│   ├── PointerView.java          屏幕箭头光标（13dp，推着走）
 │   ├── AdBlock.java              按域名黑名单的极简广告拦截
 │   ├── SubServer.java            局域网填表页（8899~8903），手机上给电视加节点
 │   ├── Updater.java              清单拉取、APK 下载、sha256 校验、拉起安装器
@@ -109,7 +110,7 @@ app/src/main/
 powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 ```
 
-- 默认 `-Owner chenqwe779 -Repo CurioTV2 -Tag v1.0 -Dist dist`，都可用参数覆盖。
+- 默认 `-Owner chenqwe779 -Repo CurioTV2 -Tag v1.3 -Dist dist16`，都可用参数覆盖。
 - token 权限：Classic 勾 `repo`；Fine-grained 给 `Contents: Read and write`（Release 附件算 Contents）。
 - 新仓库要先有一次提交（README 就行），否则建 Release 会报 `Repository is empty`。
 
@@ -121,9 +122,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 
 ```json
 {
-  "versionCode": 3,
-  "versionName": "1.2",
-  "notes": "1.2 修三个毛病……",
+  "versionCode": 4,
+  "versionName": "1.3",
+  "notes": "1.3 修两件事……",
   "arm64": "https://.../CurioTV-arm64.apk",
   "sizeArm64": 15804532,
   "sha256Arm64": "716ef4259e54cae4ce5ceabab659d60f54014cd4dbc2595e1ec3a864ed312c70"

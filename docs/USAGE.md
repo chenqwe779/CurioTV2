@@ -26,6 +26,7 @@
 | 默认搜索引擎 Bing | 默认 `https://cn.bing.com/search?q=`，设置区可切 Google / DuckDuckGo / 百度 |
 | 完美适配遥控器 | 方向键 = 移动光标，确定 = 鼠标左键，返回 = 后退，菜单键 = 工具条，音量键 = 翻页 |
 | 遥控器当鼠标 | 屏幕上有真实箭头光标，能点网页里任何位置的链接、按钮、输入框 |
+| 手柄插上就能用 | 左摇杆 / 十字键推光标，A 点击，B 返回，L1 / R1 翻页，START 工具条 |
 | VPN 可切节点 | 内置 Xray 核心，VLESS + Reality、Trojan、Shadowsocks、SOCKS5 都认；**这一版不带内置节点**，自己贴订阅或单条链接，面板里点节点即换，浏览器流量真的从节点出去 |
 
 ## 遥控器操作表
@@ -39,6 +40,23 @@
 | 返回 BACK | 收键盘 → 收面板 → 收工具条 → 网页后退 → 回首页 → 退出 | 同左 |
 | 音量 ↑ / ↓ | 上 / 下翻页 | 上 / 下翻页 |
 | 频道 ↑ / ↓ | 上 / 下翻页 | 上 / 下翻页 |
+
+## 手柄操作表
+
+插上 USB / 蓝牙手柄直接可用，不用在系统里映射。走的是 Android 标准手柄事件（`dispatchGenericMotionEvent` + `dispatchKeyEvent`），常见的 Xbox / PS / 国产手柄都认。
+
+| 输入 | 作用 |
+| --- | --- |
+| 左摇杆 / 十字键 | 推动屏幕光标（摇杆有 0.2 的死区） |
+| 右摇杆 | 上下滚页面 |
+| A 键 | 在光标处单击；长按 0.6 秒呼出工具条 |
+| B 键 | 返回（同遥控器 BACK） |
+| X 键 | 开 / 关光标 |
+| Y 键 | 回首页 |
+| L1 / R1、L2 / R2 扳机 | 上 / 下翻页 |
+| START | 页内：工具条；首页：设置面板 |
+
+光标推到屏幕上下边缘时首页会跟着滚，网页里则保持不动（避免和网页自己的滚动打架）。面板或键盘开着时摇杆交给系统做焦点导航，不会同时推光标。
 
 ## 功能清单
 
@@ -209,6 +227,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 - 音量键翻页：连按两次，长结果页滚动到第二条结果
 - 菜单面板：切引擎 / 网页模式 / 光标 / 广告拦截 / 夜间护眼（滤镜肉眼可见）/ 亮度 80% / 书签历史 / 下载管理 / 网页全屏 / 清除数据 / 说明
 - 书签 `☆` 收藏、书签面板列项、历史面板、下载面板空态都正常
+
+### 1.3 版实测（release 包，versionCode 4）—— 光标变小 + 手柄
+
+| 改了什么 | 在哪 |
+| --- | --- |
+| 光标 44dp → 13dp，描边同比收细（1080p 下约 26px） | `PointerView.java` 的 `size` / `halo` / `stroke` 三处 |
+| 摇杆推进：16ms 一帧、1100px/s、0.2 死区、推到边缘夹在 `[2, w-4]` | `MainActivity.java` 的 `readPad` / `padTick` |
+| 手柄按键：A 单击 + 长按、B 返回、X 开关光标、Y 回首页、L1/R1 与扳机翻页、START 工具条 | `dispatchKeyEvent` 新增 `KEYCODE_BUTTON_*` 分支 |
+
+实测（模拟器 emulator-5554，x86_64，用 `am start ... -e pad "0.9,-0.5"` 模拟摇杆）：
+
+- tick 日志 `tick 20 at 1640.1,162.1` → `tick 40 at 1916.0,2.0`，光标从屏幕中部一路推到右上角并停住（夹紧值正是 `w-4 / h-4`）。
+- `input keyevent 96`（A）打开光标所在的 GitHub 格，logcat 里 WebView 真在拉 `github.githubassets.com` 的 JS。
+- `input keyevent 97`（B）回首页，截图与冷启动首页 sha256 完全一致。
+- R1 / L1 翻页、X 切光标、START 呼菜单均无异常。
 
 ### 1.2 版实测（release 包，versionCode 3）—— 修三个毛病
 
