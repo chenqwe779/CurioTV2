@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 白（白天）主题。键名必须与 values/colors.xml 一一对应。 -->
+<resources>
+    <color name="bg">#FFFFFFFF</color>
+    <color name="surface">#FFF7F7F7</color>
+    <color name="surface_hi">#FFEAEAEA</color>
+    <color name="stroke">#1F000000</color>
+    <color name="hairline">#17000000</color>
+    <color name="divider">#0F000000</color>
+
+    <color name="accent">#FF111111</color>
+    <color name="accent_ink">#FFFFFFFF</color>
+    <color name="accent_dim">#33000000</color>
+
+    <color name="text">#FF1A1A1A</color>
+    <color name="text_dim">#FF5C5C5C</color>
+    <color name="text_mute">#FF8C8C8C</color>
+    <color name="text_faint">#FFC4C4C4</color>
+
+    <color name="warn">#FF9A5A12</color>
+    <color name="mark">#FF0E8C6E</color>
+    <color name="web_bg">#FFFFFFFF</color>
+</resources>

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CurioTV" parent="Theme.AppCompat.NoActionBar">
+    <!-- DayNight：values/ 是黑，values-notnight/ 是白；AppCompatDelegate 负责切换。 -->
+    <style name="Theme.CurioTV" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>

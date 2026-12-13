@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.RecognizerIntent;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
@@ -43,6 +44,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewFeature;
@@ -95,22 +97,25 @@ public class MainActivity extends AppCompatActivity {
     private ScrollView home;
     private View topbar, menuPanel, menuScroll, vpnPanel, sheetPanel, keyboard,
             tabStrip, suggStrip, nightFilter, updPanel;
-    private LinearLayout kbGrid, nodeList, homeTiles, tabRow, sheetList, suggRow;
+    private LinearLayout kbGrid, nodeList, tabRow, sheetList, suggRow;
     private TextView kbHint, kbEcho;
     private GridLayout quickGrid;
     private PointerView pointer;
-    private TextView toast, vpnState, vpnToggle, vpnSplit, tileEngine, tileVpn, tileUa, tileLight,
+    private TextView toast, vpnState, vpnToggle, vpnSplit,
             btnBack, btnFwd, btnStar, btnDown, btnReload, btnHome, btnVpn, btnMenu,
-            menuEngine, menuUa, menuCursor, menuAdBlock, menuNight, menuBright,
+            menuAddSite, menuVpn,
+            menuEngine, menuUa, menuCursor, menuAdBlock, menuTheme, menuNight, menuBright,
             menuLibrary, menuDownloads, menuFullscreen, menuClear, menuAbout, menuUpdate,
-            kbDone, kbClose, sheetTitle, sheetFoot, tabBookmark, tabHistory, tabDownload,
-            tileUpdate, updState, updNotes, updAction, updClose, updAbi, updLocal,
+            kbDone, kbClose, sheetTitle, sheetFoot, tabBookmark, tabHistory, tabDownload, homeHint,
+            updState, updNotes, updAction, updClose, updAbi, updLocal,
             updUrlBtn, vpnSub, vpnPaste, vpnPhone, vpnCount, vpnPhoneUrl;
     private EditText updUrlEdit, vpnSubEdit;
     private EditText addr, homeInput;
-    private View homeBody;
+    private View homeBody, homeSites;
 
     private Prefs prefs;
+    /** 切主题要重建 Activity，当前页地址先存这儿，重建后原地回去。 */
+    private static String pendingUrl;
 
     // ---------- 标签 ----------
     private final List<Tab> tabs = new ArrayList<>();
@@ -194,10 +199,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        prefs = new Prefs(this);
+        // 主题要在 setContentView 之前定：它决定接下来加载 values/（黑）还是 values-notnight/（白）。
+        AppCompatDelegate.setDefaultNightMode(prefs.darkTheme()
+                ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
-        prefs = new Prefs(this);
         // 调试用：am start -n com.curio.tv/.MainActivity -e updateUrl http://10.0.2.2:8000/update.json
         try {
             String u = getIntent() == null ? null : getIntent().getStringExtra("updateUrl");
@@ -205,7 +213,10 @@ public class MainActivity extends AppCompatActivity {
         } catch (Throwable ignored) { }
 
         bindViews();
-        createTab(null);
+        // 切主题会 recreate()，把当时那页接回来，别一脚踹回首页。
+        String restore = pendingUrl;
+        pendingUrl = null;
+        createTab(restore);
         // 把用户存下来的订阅链接先解析成节点，首页与 VPN 面板都要用
         try { Node.loadCustom(prefs.subLinkList()); } catch (Throwable ignored) { }
         buildQuickTiles();
@@ -223,7 +234,8 @@ public class MainActivity extends AppCompatActivity {
         applyNight();
 
         getWindow().getDecorView().post(this::resetCursorHome);
-        setHomeVisible(true);
+        // 从主题重建回来时 restore 有值，那一页正在加载，别再拿首页盖上去。
+        if (restore == null || restore.isEmpty()) setHomeVisible(true);
         updateTiles();
 
         autoHideBar = () -> {
@@ -424,7 +436,6 @@ public class MainActivity extends AppCompatActivity {
         nightFilter = findViewById(R.id.nightFilter);
         kbGrid = findViewById(R.id.kbGrid);
         nodeList = findViewById(R.id.nodeList);
-        homeTiles = findViewById(R.id.homeTiles);
         quickGrid = findViewById(R.id.quickGrid);
         tabRow = findViewById(R.id.tabRow);
         sheetList = findViewById(R.id.sheetList);
@@ -434,11 +445,6 @@ public class MainActivity extends AppCompatActivity {
         vpnState = findViewById(R.id.vpnState);
         vpnToggle = findViewById(R.id.vpnToggle);
         vpnSplit = findViewById(R.id.vpnSplit);
-        tileEngine = findViewById(R.id.tileEngine);
-        tileVpn = findViewById(R.id.tileVpn);
-        tileUa = findViewById(R.id.tileUa);
-        tileLight = findViewById(R.id.tileLight);
-        tileUpdate = findViewById(R.id.tileUpdate);
         updPanel = findViewById(R.id.updPanel);
         updState = findViewById(R.id.updState);
         updNotes = findViewById(R.id.updNotes);
@@ -462,10 +468,13 @@ public class MainActivity extends AppCompatActivity {
         btnHome = findViewById(R.id.btnHome);
         btnVpn = findViewById(R.id.btnVpn);
         btnMenu = findViewById(R.id.btnMenu);
+        menuAddSite = findViewById(R.id.menuAddSite);
+        menuVpn = findViewById(R.id.menuVpn);
         menuEngine = findViewById(R.id.menuEngine);
         menuUa = findViewById(R.id.menuUa);
         menuCursor = findViewById(R.id.menuCursor);
         menuAdBlock = findViewById(R.id.menuAdBlock);
+        menuTheme = findViewById(R.id.menuTheme);
         menuNight = findViewById(R.id.menuNight);
         menuBright = findViewById(R.id.menuBright);
         menuLibrary = findViewById(R.id.menuLibrary);
@@ -483,6 +492,8 @@ public class MainActivity extends AppCompatActivity {
         tabDownload = findViewById(R.id.tabDownload);
         addr = findViewById(R.id.addr);
         homeInput = findViewById(R.id.homeInput);
+        homeHint = findViewById(R.id.homeHint);
+        homeSites = findViewById(R.id.homeSites);
 
         // 电视上没有软键盘，输入一律走自绘键盘；
         // 焦点落上去不弹键盘（否则一按菜单键就被键盘糊住），按确定键才弹。
@@ -510,14 +521,6 @@ public class MainActivity extends AppCompatActivity {
         addr.setOnEditorActionListener((v, a, e) -> { go(); return true; });
 
         findViewById(R.id.homeGo).setOnClickListener(v -> go());
-        findViewById(R.id.homeVoice).setOnClickListener(v -> startVoice());
-        findViewById(R.id.homeLibrary).setOnClickListener(v -> openSheet(0));
-        findViewById(R.id.quickEdit).setOnClickListener(v -> editQuickSites());
-        findViewById(R.id.quickReset).setOnClickListener(v -> {
-            prefs.resetQuickSites();
-            buildQuickTiles();
-            showToast("已恢复默认常用站");
-        });
     }
 
     // =====================================================================
@@ -599,7 +602,7 @@ public class MainActivity extends AppCompatActivity {
             String title = t.title == null || t.title.isEmpty() ? "新标签" : t.title;
             if (title.length() > 12) title = title.substring(0, 12) + "…";
             chip.setText((i == tabIndex ? "● " : "") + title);
-            chip.setTextColor(Color.parseColor("#E9F0F7"));
+            chip.setTextColor(getResources().getColor(R.color.text));
             chip.setTextSize(12f);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(16), 0, dp(16), 0);
@@ -622,7 +625,7 @@ public class MainActivity extends AppCompatActivity {
         // ＋ 新建
         TextView plus = new TextView(this);
         plus.setText("＋");
-        plus.setTextColor(Color.parseColor("#5EE1C4"));
+        plus.setTextColor(getResources().getColor(R.color.mark));
         plus.setTextSize(16f);
         plus.setGravity(Gravity.CENTER);
         plus.setBackgroundResource(R.drawable.bg_btn);
@@ -647,7 +650,11 @@ public class MainActivity extends AppCompatActivity {
         // 首页正文让出标签条的高度，否则第一行会被压住
         if (homeBody != null) {
             boolean strip = tabStrip.getVisibility() == View.VISIBLE;
-            homeBody.setPadding(dp(56), dp(strip ? 46 : 28), dp(56), dp(24));
+            int pt = strip ? dp(52) : dp(44);
+            int pb = strip ? dp(30) : dp(44);
+            if (homeBody.getPaddingTop() != pt || homeBody.getPaddingBottom() != pb) {
+                homeBody.setPadding(dp(180), pt, dp(180), pb);
+            }
         }
     }
 
@@ -675,7 +682,7 @@ public class MainActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= 21) {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
-        v.setBackgroundColor(Color.parseColor("#0B0F14"));
+        v.setBackgroundColor(getResources().getColor(R.color.web_bg));
         v.setVerticalScrollBarEnabled(false);
         v.setHorizontalScrollBarEnabled(false);
         v.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -822,16 +829,19 @@ public class MainActivity extends AppCompatActivity {
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<style>"
-                + "html,body{margin:0;height:100%;background:#0B0F14;color:#E9F0F7;"
+                + "html,body{margin:0;height:100%;background:" + hex(R.color.web_bg) + ";"
+                + "color:" + hex(R.color.text) + ";"
                 + "font-family:-apple-system,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;}"
                 + "body{display:flex;flex-direction:column;justify-content:center;"
                 + "padding:0 8vw;box-sizing:border-box;}"
-                + ".k{font-size:15vw;line-height:1;color:#5EE1C4;margin-bottom:4vh;}"
-                + "h1{font-size:4.4vw;font-weight:600;margin:0 0 2.2vh;color:#E9F0F7;}"
-                + "p{font-size:2.6vw;line-height:1.7;margin:0 0 1.6vh;color:#8A97A6;}"
-                + ".u{font-size:2.1vw;color:#5A6673;word-break:break-all;margin-bottom:3.4vh;}"
-                + ".b{display:inline-block;padding:1.6vh 3.4vw;border:1px solid #2A3744;"
-                + "border-radius:10px;color:#5EE1C4;font-size:2.6vw;text-decoration:none;}"
+                + ".k{font-size:15vw;line-height:1;color:" + hex(R.color.mark) + ";margin-bottom:4vh;}"
+                + "h1{font-size:4.4vw;font-weight:600;margin:0 0 2.2vh;color:" + hex(R.color.text) + ";}"
+                + "p{font-size:2.6vw;line-height:1.7;margin:0 0 1.6vh;color:" + hex(R.color.text_dim) + ";}"
+                + ".u{font-size:2.1vw;color:" + hex(R.color.text_mute) + ";word-break:break-all;"
+                + "margin-bottom:3.4vh;}"
+                + ".b{display:inline-block;padding:1.6vh 3.4vw;border:1px solid " + hex(R.color.stroke) + ";"
+                + "border-radius:10px;color:" + hex(R.color.mark) + ";font-size:2.6vw;"
+                + "text-decoration:none;}"
                 + "</style></head><body>"
                 + "<div class=\"k\">:(</div>"
                 + "<h1>这个页面没打开</h1>"
@@ -870,66 +880,88 @@ public class MainActivity extends AppCompatActivity {
     // =====================================================================
     private void buildQuickTiles() {
         quickGrid.removeAllViews();
-        quickGrid.setColumnCount(3);
+        quickGrid.setColumnCount(4);
         List<String[]> sites = prefs.quickSites();
-        // 首页左栏 1.6 份宽，右栏设置卡片 1 份宽，中间 16dp —— 三列网格的可用宽度按 1.6/2.6 折算。
-        int avail = (int) ((getResources().getDisplayMetrics().widthPixels - dp(112) - dp(16)) * 1.6f / 2.6f);
-        int w = avail / 3;
+        int avail = getResources().getDisplayMetrics().widthPixels - dp(152) - dp(16);
+        int w = avail / 4;
         for (String[] site : sites) {
             TextView t = new TextView(this);
             t.setText(site[0]);
-            t.setTextColor(Color.parseColor("#E9F0F7"));
-            t.setTextSize(15f);
+            t.setTextColor(getResources().getColorStateList(R.color.site_text));
+            t.setTextSize(14f);
             t.setGravity(Gravity.CENTER);
-            t.setBackgroundResource(R.drawable.bg_btn);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setBackgroundResource(R.drawable.bg_site);
             t.setFocusable(true);
             t.setClickable(true);
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-            lp.width = w - dp(10);
+            lp.width = w - dp(8);
             lp.height = dp(52);
-            lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
             lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
             t.setLayoutParams(lp);
             final String url = site[1];
+            final String label = site[0];
             t.setOnClickListener(v -> loadUrl(url));
-            t.setOnLongClickListener(v -> {
-                if (prefs.bookmarks().size() >= 0) {
-                    showToast("长按不做删除，去「编辑常用」页");
-                }
-                return true;
-            });
+            t.setOnLongClickListener(v -> { removeQuickSite(label); return true; });
             quickGrid.addView(t);
         }
+        homeSites.setVisibility(sites.isEmpty() ? View.GONE : View.VISIBLE);
+        homeHint.setText(sites.isEmpty()
+                ? "按 MENU 打开工具栏：添加站点、VPN、主题"
+                : "长按站点可删，按 MENU 再加新的");
     }
 
-    /** 编辑常用：把首页快捷格改成当前输入的地址，或删掉最后一格。 */
-    private void editQuickSites() {
-        List<String[]> rows = new ArrayList<>(prefs.quickSites());
+    /**
+     * 菜单里的「添加站点」。搜索框里有字就把它加进站点；
+     * 没字就把键盘叫出来先输地址。默认一个站点都不预置。
+     */
+    private void addSite() {
+        menuScroll.setVisibility(View.GONE);
         String q = homeInput.getText().toString().trim();
         if (q.isEmpty()) {
-            if (!rows.isEmpty()) {
-                String[] gone = rows.remove(rows.size() - 1);
-                prefs.quickSites(rows);
-                buildQuickTiles();
-                showToast("已移除 " + gone[0] + "（输入地址再点此处可添加）");
-            } else {
-                showToast("常用站为空");
-            }
+            homeInput.requestFocus();
+            showKeyboard(homeInput, "输入网址，再按一次「添加站点」");
+            showToast("先输网址，再按 MENU → 添加站点");
             return;
         }
         String url = normalize(q);
-        String title = q.length() > 10 ? q.substring(0, 10) : q;
+        String title = q;
         if (url.startsWith("http")) {
             try {
-                title = Uri.parse(url).getHost();
-                if (title == null || title.isEmpty()) title = q;
-            } catch (Exception ignored) { }
+                String h = Uri.parse(url).getHost();
+                if (h != null && !h.isEmpty()) title = h.startsWith("www.") ? h.substring(4) : h;
+            } catch (Throwable ignored) { }
+        }
+        if (title.length() > 12) title = title.substring(0, 12);
+        List<String[]> rows = new ArrayList<>(prefs.quickSites());
+        for (String[] r : rows) {
+            if (r[1].equals(url)) {
+                homeInput.setText("");
+                showToast("这个站已经在下面了");
+                return;
+            }
         }
         rows.add(new String[]{title, url});
         if (rows.size() > 16) rows.remove(0);
         prefs.quickSites(rows);
+        homeInput.setText("");
         buildQuickTiles();
-        showToast("已添加 " + title);
+        showToast("已加入 " + title);
+    }
+
+    private void removeQuickSite(String label) {
+        List<String[]> rows = new ArrayList<>(prefs.quickSites());
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i)[0].equals(label)) {
+                rows.remove(i);
+                prefs.quickSites(rows);
+                buildQuickTiles();
+                showToast("已移除 " + label);
+                return;
+            }
+        }
     }
 
     private void setHomeVisible(boolean visible) {
@@ -948,15 +980,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateTiles() {
         applyProxy();
-        tileEngine.setText("搜索引擎 · " + ENGINE_NAME[prefs.engine()]);
-        tileVpn.setText("VPN · " + (CurioVpnService.isRunning()
-                ? CurioVpnService.nodeName() : "未连接"));
-        tileUa.setText("网页模式 · " + uaName());
-        tileLight.setText("亮度 · " + prefs.brightness() + "%");
         menuEngine.setText("切换到 " + ENGINE_NAME[(prefs.engine() + 1) % ENGINE_NAME.length]);
         menuUa.setText("网页模式：" + uaName());
         menuCursor.setText("光标：" + (cursorOn ? "开" : "关"));
         menuAdBlock.setText("广告拦截：" + (prefs.adBlock() ? "开" : "关"));
+        menuTheme.setText("主题：" + (prefs.darkTheme() ? "深色" : "浅色"));
         menuNight.setText("夜间护眼：" + (prefs.nightShift() ? "开" : "关"));
         menuBright.setText("亮度：" + prefs.brightness() + "%");
         vpnState.setText(CurioVpnService.isRunning()
@@ -965,8 +993,6 @@ public class MainActivity extends AppCompatActivity {
         vpnToggle.setText(CurioVpnService.isRunning() ? "断开" : "连接");
         vpnSplit.setText("国内直连分流：" + (prefs.splitTunnel() ? "开" : "关"));
         boolean updNew = updInfo != null && updInfo.isNewerThan(curVersionCode());
-        tileUpdate.setText("软件更新 · " + (updNew ? "新版 " + updInfo.versionName : curVersionName()));
-        tileUpdate.setTextColor(Color.parseColor(updNew ? "#5EE1C4" : "#E9F0F7"));
         menuUpdate.setText(updNew ? "有新版本 " + updInfo.versionName : "检查更新");
         updateStar();
     }
@@ -1009,8 +1035,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateStar() {
         String u = web == null ? null : web.getUrl();
-        btnStar.setText(prefs.isBookmarked(u) ? "★" : "☆");
-        btnStar.setTextColor(Color.parseColor(prefs.isBookmarked(u) ? "#5EE1C4" : "#E9F0F7"));
+        boolean starred = prefs.isBookmarked(u);
+        btnStar.setText(starred ? "★" : "☆");
+        btnStar.setTextColor(getResources().getColor(starred ? R.color.mark : R.color.text));
     }
 
     // =====================================================================
@@ -1117,14 +1144,14 @@ public class MainActivity extends AppCompatActivity {
             fullView = null; fullCallback = null; applyImmersive(false);
             return;
         }
-        if (sheetPanel.getVisibility() == View.VISIBLE) { closeSheet(); return; }
-        if (updPanel.getVisibility() == View.VISIBLE) { closeUpdPanel(); return; }
-        if (vpnPanel.getVisibility() == View.VISIBLE) { closeVpnPanel(); return; }
         if (menuScroll.getVisibility() == View.VISIBLE) {
             menuScroll.setVisibility(View.GONE);
             applyCursorVisible();
             return;
         }
+        if (sheetPanel.getVisibility() == View.VISIBLE) { closeSheet(); return; }
+        if (updPanel.getVisibility() == View.VISIBLE) { closeUpdPanel(); return; }
+        if (vpnPanel.getVisibility() == View.VISIBLE) { closeVpnPanel(); return; }
         if (topbar.getVisibility() == View.VISIBLE) { hideBar(); return; }
         if (pageVisible && web.canGoBack()) { web.goBack(); return; }
         if (pageVisible) { setHomeVisible(true); hideBar(); return; }
@@ -1176,6 +1203,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void wireMenu() {
+        menuAddSite.setOnClickListener(v -> addSite());
+        menuVpn.setOnClickListener(v -> {
+            menuScroll.setVisibility(View.GONE);
+            openVpnPanel();
+        });
         menuEngine.setOnClickListener(v -> {
             prefs.engine((prefs.engine() + 1) % ENGINE_NAME.length);
             updateTiles();
@@ -1189,6 +1221,7 @@ public class MainActivity extends AppCompatActivity {
             web.reload();
             showToast(prefs.adBlock() ? "广告拦截已开启" : "广告拦截已关闭");
         });
+        menuTheme.setOnClickListener(v -> toggleTheme());
         menuNight.setOnClickListener(v -> {
             prefs.nightShift(!prefs.nightShift());
             applyNight();
@@ -1216,14 +1249,6 @@ public class MainActivity extends AppCompatActivity {
             showToast("方向键移光标 · 确定键点击 · 长按确定呼菜单 · 音量键翻页 · 菜单键显地址栏 · 长按标签片关闭标签");
         });
 
-        tileEngine.setOnClickListener(v -> {
-            prefs.engine((prefs.engine() + 1) % ENGINE_NAME.length);
-            updateTiles();
-            showToast("搜索默认 " + ENGINE_NAME[prefs.engine()]);
-        });
-        tileVpn.setOnClickListener(v -> openVpnPanel());
-        tileUa.setOnClickListener(v -> cycleUa());
-        tileLight.setOnClickListener(v -> cycleBrightness());
     }
     private void cycleUa() {
         int m = (prefs.uaMode() + 1) % 3;
@@ -1241,8 +1266,22 @@ public class MainActivity extends AppCompatActivity {
         updateTiles();
     }
 
-    private void applyBrightness() {
-        WindowManager.LayoutParams lp = getWindow().getAttributes();
+    /**
+     * 深色 / 浅色切换。资源是 values/（黑）与 values-notnight/（白）两套，
+     * AppCompatDelegate 改的是全局夜间模式；Activity 的 configChanges 带 uiMode，
+     * 系统不会自己重建，所以这里手动 recreate()。当前页地址先记下来，重建后原地回去。
+     */
+    private void toggleTheme() {
+        boolean dark = !prefs.darkTheme();
+        prefs.darkTheme(dark);
+        String keep = web == null ? null : web.getUrl();
+        if (keep != null && !keep.startsWith("about:")) pendingUrl = keep;
+        AppCompatDelegate.setDefaultNightMode(
+                dark ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO);
+        recreate();
+    }
+
+    private void applyBrightness() {        WindowManager.LayoutParams lp = getWindow().getAttributes();
         int b = prefs.brightness();
         lp.screenBrightness = b >= 100 ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : b / 100f;
         getWindow().setAttributes(lp);
@@ -1333,7 +1372,7 @@ public class MainActivity extends AppCompatActivity {
             empty.setText(sheetMode == 0
                     ? "还没有书签。工具条上的 ☆ 可以收藏当前页面。"
                     : "还没有历史记录。");
-            empty.setTextColor(Color.parseColor("#8C9AAA"));
+            empty.setTextColor(getResources().getColor(R.color.text_mute));
             empty.setTextSize(13f);
             empty.setPadding(dp(6), dp(18), dp(6), dp(18));
             sheetList.addView(empty);
@@ -1349,7 +1388,7 @@ public class MainActivity extends AppCompatActivity {
                 if (h != null) host = h;
             } catch (Exception ignored) { }
             row.setText(title + "\n" + host);
-            row.setTextColor(Color.parseColor("#E9F0F7"));
+            row.setTextColor(getResources().getColor(R.color.text));
             row.setTextSize(14f);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(14), dp(8), dp(14), dp(8));
@@ -1402,7 +1441,7 @@ public class MainActivity extends AppCompatActivity {
 
                 TextView row = new TextView(this);
                 row.setText((title == null ? "文件" : title) + " · " + label);
-                row.setTextColor(Color.parseColor("#E9F0F7"));
+                row.setTextColor(getResources().getColor(R.color.text));
                 row.setTextSize(14f);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(14), dp(8), dp(14), dp(8));
@@ -1417,7 +1456,7 @@ public class MainActivity extends AppCompatActivity {
             if (n == 0) {
                 TextView empty = new TextView(this);
                 empty.setText("还没有下载。网页里的下载链接会自动交给系统下载器。");
-                empty.setTextColor(Color.parseColor("#8C9AAA"));
+                empty.setTextColor(getResources().getColor(R.color.text_mute));
                 empty.setTextSize(13f);
                 empty.setPadding(dp(6), dp(18), dp(6), dp(18));
                 sheetList.addView(empty);
@@ -1425,7 +1464,7 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             TextView err = new TextView(this);
             err.setText("读取下载列表失败：" + e.getMessage());
-            err.setTextColor(Color.parseColor("#F2B36B"));
+            err.setTextColor(getResources().getColor(R.color.warn));
             err.setTextSize(13f);
             sheetList.addView(err);
         } finally {
@@ -1480,7 +1519,7 @@ public class MainActivity extends AppCompatActivity {
         for (Node n : nodes) {
             TextView row = new TextView(this);
             row.setText(n.where() + "\n" + n.label);
-            row.setTextColor(Color.parseColor("#E9F0F7"));
+            row.setTextColor(getResources().getColor(R.color.text));
             row.setTextSize(14f);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(16), dp(10), dp(16), dp(10));
@@ -1755,7 +1794,7 @@ public class MainActivity extends AppCompatActivity {
         if (mine > 0) hint += " ｜ 已加 " + mine + " 个自己的节点";
         showKeyboard(vpnSubEdit, hint);
 
-        vpnCount.setTextColor(Color.parseColor("#5EE1C4"));
+        vpnCount.setTextColor(getResources().getColor(R.color.mark));
         vpnCount.setText("在键盘上填，或用手机打开上面那个地址"
                 + (mine > 0 ? "\n当前已加 " + mine + " 个自己的节点（列表里长按可删）" : ""));
     }
@@ -1834,7 +1873,7 @@ public class MainActivity extends AppCompatActivity {
         int total = Node.custom().size();
         vpnCount.setText("自己加了 " + total + " 个"
                 + (added > 0 ? "（本次 +" + added + "）" : "（已在列表里）"));
-        vpnCount.setTextColor(Color.parseColor("#5EE1C4"));
+        vpnCount.setTextColor(getResources().getColor(R.color.mark));
         buildNodeList();
         showToast(added > 0 ? "已加入 " + added + " 个节点" : "这些节点已经在列表里了");
     }
@@ -1843,10 +1882,10 @@ public class MainActivity extends AppCompatActivity {
         int mine = Node.custom().size();
         if (mine > 0) {
             vpnCount.setText("自己的 " + mine + " 个节点（长按可删）");
-            vpnCount.setTextColor(Color.parseColor("#5EE1C4"));
+            vpnCount.setTextColor(getResources().getColor(R.color.mark));
         } else {
             vpnCount.setText("还没有节点，点上面的「订阅链接」或「粘贴节点」加一个");
-            vpnCount.setTextColor(Color.parseColor("#8A97A6"));
+            vpnCount.setTextColor(getResources().getColor(R.color.text_mute));
         }
     }
 
@@ -1913,7 +1952,6 @@ public class MainActivity extends AppCompatActivity {
     private boolean updAutoRan = false;
 
     private void wireUpdate() {
-        tileUpdate.setOnClickListener(v -> openUpdPanel());
         menuUpdate.setOnClickListener(v -> {
             menuScroll.setVisibility(View.GONE);
             openUpdPanel();
@@ -2232,7 +2270,7 @@ public class MainActivity extends AppCompatActivity {
                 final String ch = String.valueOf(rowChars.charAt(i));
                 TextView k = new TextView(this);
                 k.setText(ch);
-                k.setTextColor(Color.parseColor("#E9F0F7"));
+                k.setTextColor(getResources().getColor(R.color.text));
                 k.setTextSize(17f);
                 k.setGravity(Gravity.CENTER);
                 k.setBackgroundResource(R.drawable.bg_btn);
@@ -2256,7 +2294,7 @@ public class MainActivity extends AppCompatActivity {
         for (String label : extras) {
             TextView k = new TextView(this);
             k.setText(label);
-            k.setTextColor(Color.parseColor("#E9F0F7"));
+            k.setTextColor(getResources().getColor(R.color.text));
             k.setTextSize(15f);
             k.setGravity(Gravity.CENTER);
             k.setBackgroundResource(R.drawable.bg_btn);
@@ -2355,7 +2393,7 @@ public class MainActivity extends AppCompatActivity {
             TextView chip = new TextView(this);
             String label = r[0].length() > 16 ? r[0].substring(0, 16) + "…" : r[0];
             chip.setText(label);
-            chip.setTextColor(Color.parseColor("#E9F0F7"));
+            chip.setTextColor(getResources().getColor(R.color.text));
             chip.setTextSize(13f);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(14), 0, dp(14), 0);
@@ -2503,18 +2541,7 @@ public class MainActivity extends AppCompatActivity {
 
         // 菜单键：呼出/收起工具条
         if (kc == KeyEvent.KEYCODE_MENU) {
-            if (action == KeyEvent.ACTION_UP) {
-                if (pageVisible) {
-                    if (topbar.getVisibility() == View.VISIBLE) {
-                        hideBar();
-                    } else {
-                        showBar();
-                        addr.requestFocus();
-                    }
-                } else {
-                    toggleMenu();
-                }
-            }
+            if (action == KeyEvent.ACTION_UP) toggleMenu();
             return true;
         }
 
@@ -2721,6 +2748,11 @@ public class MainActivity extends AppCompatActivity {
 
     private int dp(int v) {
         return Math.round(getResources().getDisplayMetrics().density * v);
+    }
+
+    /** 资源色转 #RRGGBB，给内嵌 HTML 用（网页里吃不到 @color）。 */
+    private String hex(int colorRes) {
+        return String.format("#%06X", 0xFFFFFF & getResources().getColor(colorRes));
     }
 
     @Override

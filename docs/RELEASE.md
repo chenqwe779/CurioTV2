@@ -18,11 +18,14 @@ defaultConfig {
 ## 2. 打包
 
 ```powershell
-$env:JAVA_HOME="<仓库根>\toolchain\jdk\jdk-17.0.21.1+2"
-$env:ANDROID_HOME="<仓库根>\toolchain\android-sdk"
+$env:JAVA_HOME="D:\deepseek\1\_tools\jdk-21.0.2"
+$env:ANDROID_HOME="D:\deepseek\1\_tools\android-sdk"
 $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
-& "<仓库根>\toolchain\gradle-8.7\bin\gradle.bat" -p "<仓库根>" assembleRelease --console=plain --no-daemon
+$env:GRADLE_USER_HOME="D:\deepseek\1\_tools\gradle-home"
+& "D:\deepseek\1\_tools\gradle-8.10.2\bin\gradle.bat" -p "D:\deepseek\1\tvbrowser" assembleRelease --console=plain
 ```
+
+SDK 里只有 `platforms/android-35` 和 `build-tools/35.0.0`，所以 `app/build.gradle` 必须是 `compileSdk 35` + `buildToolsVersion "35.0.0"`；写 34 会报 `build-tools;34.0.0 … licences have not been accepted`。
 
 以 `BUILD SUCCESSFUL` 为准（PowerShell 报 `[exit code: 1]` 是 gradle 往 stderr 写日志的老毛病）。
 
@@ -40,11 +43,11 @@ $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
 ## 3. 上传 + 算哈希
 
 ```powershell
-$r="<仓库根>\app\build\outputs\apk\release"
+$r="D:\deepseek\1\tvbrowser\app\build\outputs\apk\release"
 $map=@{arm32="app-armeabi-v7a-release.apk";arm64="app-arm64-v8a-release.apk";x86_64="app-x86_64-release.apk";universal="app-universal-release.apk"}
 foreach($f in $map.Keys){
-    Copy-Item -Force (Join-Path $r $map[$f]) "updserver\CurioTV-$f.apk"
-    $p="updserver\CurioTV-$f.apk"
+    Copy-Item -Force (Join-Path $r $map[$f]) "D:\deepseek\1\updserver\CurioTV-$f.apk"
+    $p="D:\deepseek\1\updserver\CurioTV-$f.apk"
     "{0} {1} {2}" -f $f,(Get-Item $p).Length,(Get-FileHash $p -Algorithm SHA256).Hash.ToLower()
 }
 ```
@@ -65,11 +68,11 @@ adb shell "am start -n com.curio.tv/.MainActivity -e updateUrl https://example.c
 
 ## 本地演练
 
-`updserver\server.py` 是带 Range 支持的静态服务器（断点续传要用）：
+`D:\deepseek\1\updserver\server.py` 是带 Range 支持的静态服务器（断点续传要用）：
 
 ```powershell
 $py="C:\Users\ocean\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
-& $py "updserver\server.py" --port 8002 --dir "D:\deepseek\1\updserver"
+& $py "D:\deepseek\1\updserver\server.py" --port 8002 --dir "D:\deepseek\1\updserver"
 ```
 
 - 模拟器访问宿主机要走 `10.0.2.2`，即 `http://10.0.2.2:8002/update.json`

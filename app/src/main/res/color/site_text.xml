@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 站点格的文字：焦点格是 accent 实心块，字用 accent_ink（黑主题里是深色、白主题里是白色），
+     普通格用 text_dim。全部走资源色，黑白两套自动跟着变。 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/accent_ink" />
+    <item android:color="@color/text_dim" />
+</selector>

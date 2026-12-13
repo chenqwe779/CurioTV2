@@ -1,8 +1,8 @@
 package com.curio.tv;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.AttributeSet;
@@ -36,15 +36,15 @@ public class PointerView extends View {
         if (d <= 0f) d = 1f;
         size = Math.max(22f, 13f * d);
 
-        halo.setColor(Color.parseColor("#CC000000"));
+        halo.setColor(haloColor(c));
         halo.setStyle(Paint.Style.STROKE);
         halo.setStrokeWidth(Math.max(3f, size * 0.22f));
         halo.setStrokeJoin(Paint.Join.ROUND);
 
-        fill.setColor(Color.WHITE);
+        fill.setColor(c.getResources().getColor(R.color.accent));
         fill.setStyle(Paint.Style.FILL);
 
-        stroke.setColor(Color.parseColor("#5EE1C4"));
+        stroke.setColor(c.getResources().getColor(R.color.accent_ink));
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(Math.max(2f, size * 0.11f));
         stroke.setStrokeJoin(Paint.Join.ROUND);
@@ -54,6 +54,13 @@ public class PointerView extends View {
         setFocusableInTouchMode(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setWillNotDraw(false);
+    }
+
+    /** 底衬色跟主题反着来：深色界面用黑衬，浅色界面用白衬，箭头在任何网页上都跳出来。 */
+    private static int haloColor(Context c) {
+        boolean dark = (c.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return dark ? 0xCC000000 : 0xCCFFFFFF;
     }
 
     /** 关掉触摸，让下面的 WebView 和按钮照常收到事件。 */

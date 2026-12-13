@@ -58,6 +58,10 @@ public final class Prefs {
     public boolean nightShift()       { return sp.getBoolean("night", false); }
     public void nightShift(boolean b) { sp.edit().putBoolean("night", b).apply(); }
 
+    /** 界面主题：true = 黑，false = 白。默认黑（电视晚上看舒服）。 */
+    public boolean darkTheme()        { return sp.getBoolean("dark", true); }
+    public void darkTheme(boolean b)  { sp.edit().putBoolean("dark", b).apply(); }
+
     // ---------------- 在线更新 ----------------
     /** 自定义清单地址；留空就用 Updater.DEFAULT_URL。 */
     public String updateUrl()         { return sp.getString("updateUrl", ""); }
@@ -202,10 +206,9 @@ public final class Prefs {
     }
 
     // ---------------- 首页快捷格 ----------------
+    /** 默认空表：一个站都不预置，用户自己在菜单里加。 */
     public List<String[]> quickSites() {
-        List<String[]> rows = read("quick");
-        if (!rows.isEmpty()) return rows;
-        return defaultQuickSites();
+        return read("quick");
     }
 
     public void quickSites(List<String[]> rows) {
@@ -217,15 +220,6 @@ public final class Prefs {
     }
 
     public static List<String[]> defaultQuickSites() {
-        List<String[]> rows = new ArrayList<>();
-        rows.add(new String[]{"哔哩哔哩", "https://m.bilibili.com/"});
-        rows.add(new String[]{"YouTube", "https://m.youtube.com/"});
-        rows.add(new String[]{"微博", "https://m.weibo.cn/"});
-        rows.add(new String[]{"知乎", "https://www.zhihu.com/"});
-        rows.add(new String[]{"豆瓣", "https://m.douban.com/"});
-        rows.add(new String[]{"GitHub", "https://github.com/"});
-        rows.add(new String[]{"百度", "https://m.baidu.com/"});
-        rows.add(new String[]{"天气", "https://www.bing.com/search?q=%E5%A4%A9%E6%B0%94"});
-        return rows;
+        return new ArrayList<>();
     }
 }
