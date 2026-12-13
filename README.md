@@ -4,7 +4,7 @@
 
 - 包名 `com.curio.tv`，minSdk 21 / targetSdk 34
 - Android TV（Leanback）与普通 Android 设备都能装
-- 当前版本 1.1（versionCode 2）
+- 当前版本 1.2（versionCode 3）
 - 安装包在 [Releases](https://github.com/chenqwe779/CurioTV2/releases)，完整使用说明见 [docs/USAGE.md](docs/USAGE.md)
 
 ![首页](docs/screenshots/home.png)
@@ -109,7 +109,7 @@ app/src/main/
 powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 ```
 
-- 默认 `-Owner chenqwe779 -Repo CurioTV2 -Tag v1.1 -Dist dist14`，都可用参数覆盖。
+- 默认 `-Owner chenqwe779 -Repo CurioTV2 -Tag v1.0 -Dist dist`，都可用参数覆盖。
 - token 权限：Classic 勾 `repo`；Fine-grained 给 `Contents: Read and write`（Release 附件算 Contents）。
 - 新仓库要先有一次提交（README 就行），否则建 Release 会报 `Repository is empty`。
 
@@ -121,9 +121,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 
 ```json
 {
-  "versionCode": 2,
-  "versionName": "1.1",
-  "notes": "1.1 手机加节点……",
+  "versionCode": 3,
+  "versionName": "1.2",
+  "notes": "1.2 修三个毛病……",
   "arm64": "https://.../CurioTV-arm64.apk",
   "sizeArm64": 15804532,
   "sha256Arm64": "716ef4259e54cae4ce5ceabab659d60f54014cd4dbc2595e1ec3a864ed312c70"
