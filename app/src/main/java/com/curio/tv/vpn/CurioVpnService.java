@@ -66,7 +66,19 @@ public class CurioVpnService extends VpnService {
 
         Node node = Node.byId(nodeId);
         if (node == null) node = Node.byId(new Prefs(this).node());
-        if (node == null) node = Node.catalog().get(0);
+        if (node == null) {
+            // 一个节点都没有时别让服务崩：降级到「本机中继」，隧道照建，面板会显示未连接。
+            java.util.List<Node> all = Node.catalog();
+            node = all.isEmpty() ? null : all.get(0);
+        }
+        if (node == null) {
+            Log.w(TAG, "no node configured, refusing to start tunnel");
+            sStateText = "没有可用节点";
+            sNodeName = "";
+            stopForeground(true);
+            stopSelf();
+            return;
+        }
 
         shutdownQuiet();
 

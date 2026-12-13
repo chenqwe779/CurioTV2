@@ -1397,14 +1397,29 @@ public class MainActivity extends AppCompatActivity {
         int p = SubServer.startPersistent(new SubServer.Host() {
             @Override
             public void onLinks(String raw) {
-                // 在 HTTP 线程上同步处理完，页面回执里的节点数才是最新的
-                final java.util.concurrent.CountDownLatch done =
-                        new java.util.concurrent.CountDownLatch(1);
-                ui.post(() -> {
-                    try { takeSubscriptionQuiet(raw); } finally { done.countDown(); }
+                // 这个回调在 HTTP 线程上。订阅要拉取，就在这里同步拉完再交给主线程，
+                // 否则页面回执里的节点数永远显示旧值（拉取还没回来就回执了）。
+                final String s = raw == null ? "" : raw.trim();
+                if (s.isEmpty()) return;
+                List<String> links;
+                if (s.startsWith("http://") || s.startsWith("https://")) {
+                    prefs.subUrl(s);
+                    try {
+                        links = Node.fetch(s, "CurioTV/1.0");
+                    } catch (Throwable e) {
+                        links = new ArrayList<>();
+                        final String err = Updater.describe(e);
+                        runOnUiBlocking(() -> showToast("订阅拉取失败：" + err));
+                    }
+                } else {
+                    links = Node.splitLinks(s);
+                    if (links.isEmpty()) links = Node.splitLinks(Node.b64(s));
+                }
+                final List<String> got = links;
+                runOnUiBlocking(() -> {
+                    if (got.isEmpty()) showToast("没认出可用节点");
+                    else mergeLinksQuiet(got);
                 });
-                try { done.await(2000, java.util.concurrent.TimeUnit.MILLISECONDS); }
-                catch (Throwable ignored) { }
             }
 
             @Override
@@ -1429,11 +1444,20 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         String url = SubServer.url();
-        vpnPhoneUrl.setText("手机打开  " + url + "\n和电视连同一个 WiFi，加完按 BACK 关掉这里");
+        vpnPhoneUrl.setText("手机打开 " + url + "  ·  加完按 BACK");
         vpnPhoneUrl.setVisibility(View.VISIBLE);
-        vpnPhone.setText("关闭手机添加");
+        vpnPhone.setText("关掉");
         showToast("手机浏览器打开 " + url);
         Log.i("CurioSub", "phone add on " + url);
+    }
+
+    /** 从 HTTP 线程发一个任务到主线程并等它跑完；页面回执里的数字才对得上。 */
+    private void runOnUiBlocking(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) { r.run(); return; }
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        ui.post(() -> { try { r.run(); } finally { done.countDown(); } });
+        try { done.await(3, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (Throwable ignored) { }
     }
 
     private void hidePhoneUrl() {
@@ -1484,7 +1508,7 @@ public class MainActivity extends AppCompatActivity {
         mergeLinks(links);
         refreshVpnCount();
         if (SubServer.isPersistent()) {
-            vpnPhoneUrl.setText("手机打开  " + SubServer.url() + "\n和电视连同一个 WiFi，加完按 BACK 关掉这里");
+            vpnPhoneUrl.setText("手机打开 " + SubServer.url() + "  ·  加完按 BACK");
             vpnPhoneUrl.setVisibility(View.VISIBLE);
         }
     }

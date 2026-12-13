@@ -4,7 +4,7 @@
 
 - 包名：`com.curio.tv`
 - minSdk 21 / targetSdk 34，Android TV（Leanback）+ 普通设备都能装
-- 版本：1.1（versionCode 2），release 变体、demo 签名，可直接 `adb install`
+- 版本：1.2（versionCode 3），release 变体、demo 签名，可直接 `adb install`
 - 仓库：<https://github.com/chenqwe779/CurioTV2>
 
 **装哪个包**（三个架构各出一个，装错架构会直接「应用未安装」/ `NO_MATCHING_ABIS`）：
@@ -115,7 +115,7 @@ socks5://user:pass@host:1080#名称
 
 ## 在线更新
 
-App 启动后会读清单（默认 `https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`），比对 `versionCode`，发现新版就在设置卡片里把 `软件更新 · 1.1` 染色。
+App 启动后会读清单（默认 `https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`），比对 `versionCode`，发现新版就在设置卡片里把 `软件更新 · 1.2` 染色。
 
 - 更新面板里有当前版本、服务器版本与更新说明、清单地址（**点地址行可改**，方便调试自己的清单）、`立即更新` / `重新检查`。
 - 下载走直连（大包经本地代理会坏），下完校验 sha256 再拉起系统安装器。
@@ -210,6 +210,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 - 菜单面板：切引擎 / 网页模式 / 光标 / 广告拦截 / 夜间护眼（滤镜肉眼可见）/ 亮度 80% / 书签历史 / 下载管理 / 网页全屏 / 清除数据 / 说明
 - 书签 `☆` 收藏、书签面板列项、历史面板、下载面板空态都正常
 
+### 1.2 版实测（release 包，versionCode 3）—— 修三个毛病
+
+| 毛病 | 文件 | 修法 |
+| --- | --- | --- |
+| 一个节点都没有时点「连接」，应用直接闪退 | `vpn/Node.java` + `vpn/CurioVpnService.java` | `BASE` 原来初始化成空表而不是 `null`，`base()` 永远返回空列表，「本机中继」那条根本没建出来；`startTunnel()` 又直接 `catalog().get(0)`。两处都补上保护，实在没节点就降级到本机中继、不建隧道 |
+| VPN 面板三个按钮文字溢出、节点列表被挤成一条 | `res/layout/activity_main.xml` | 按钮加 `maxLines=1` + `ellipsize=end` + 13sp，节点列表外层 `ScrollView` 加 `minHeight=96dp`，手机地址行改单行省地 |
+| 手机页贴订阅地址，回执永远显示旧节点数 | `MainActivity.java` | `Host.onLinks` 原来只等 2 秒，而订阅拉取另开线程，等不到就回执了。改成在 HTTP 线程里同步拉完再交给主线程 |
+
+实测（模拟器 `emulator-5554`，release x86_64）：
+
+- `pm clear` 后一个节点都没有，直接点「连接」→ 日志 `I CurioVpn: node direct state=已连接（本机中继）`，进程不死，面板显示「已连接 · ⚡ 本机中继」，`ip addr show tun0` 有 `inet 10.111.0.2/32`
+- 点「手机添加」→ 按钮文案变「关掉」（不再溢出），下方青色地址行只占一行：`手机打开 http://10.0.2.15:8899  ·  加完按 BACK`，节点列表保留 `[1128,185][1872,448]` 的高度
+- 手机 POST 一个订阅地址 → 回执「已收到 ✓」「电视上现在有 2 个节点」（不再是 0），面板同步变「自己的 2 个节点（长按可删）」
+
 ### 1.1 版实测（release 包，versionCode 2）—— 手机上就能加节点
 
 | 改动 | 文件 | 说明 |
@@ -244,7 +258,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 
 - 装完首次打开 VPN 面板：列表只有 `⚡ 本机中继`，下面是「订阅链接」「粘贴节点」，第三行文案「还没有节点，点上面的「订阅链接」或「粘贴节点」加一个」。**面板里已经没有口令行了。**
 - 点「订阅链接」→ 局域网表单录入 `http://10.0.2.2:8006/sub.txt` → 面板出现 `🌐 US-copy` / `🌐 JP-copy` 两行，标签是 `🌐 VLESS · Reality · TCP · node-a.example.com:443`，计数「自己加了 2 个（本次 +2）」。
-- 点 `US-01-copy` → 系统 VPN 授权弹窗 → `OK` → `tun0` 起来（`inet 10.111.0.2/32`），日志 `I CurioXray: accepted tcp:8.8.8.8:853 [socks -> proxy]`、`D CurioTun: flow 1.1.1.1:853 -> 203B`。
+- 点 `US-copy` → 系统 VPN 授权弹窗 → `OK` → `tun0` 起来（`inet 10.111.0.2/32`），日志 `I CurioXray: accepted tcp:8.8.8.8:853 [socks -> proxy]`、`D CurioTun: flow 1.1.1.1:853 -> 203B`。
 - `adb forward tcp:11808/11809` 后：`curl --socks5-hostname 127.0.0.1:11808 https://api.ipify.org` = **54.176.183.103**；`-x http://127.0.0.1:11809 https://www.youtube.com/` = **200 / 2.78s**。即自己加的节点真的出国了。
 - 应用内更新面板：清单地址显示 `https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`，拉到「已是最新版本（1.0）」「（清单来自 主地址）」，日志 `I CurioUpdate: manifest ok from https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`。
 

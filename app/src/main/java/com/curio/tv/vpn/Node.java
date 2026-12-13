@@ -94,7 +94,7 @@ public final class Node {
         this.custom = custom;
     }
 
-    private static volatile List<Node> BASE = new ArrayList<>();
+    private static volatile List<Node> BASE;   // null = 还没建；别初始化成空表，否则 base() 永远返回空列表
 
     private static volatile List<Node> CUSTOM = new ArrayList<>();
 

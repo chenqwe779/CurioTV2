@@ -17,8 +17,8 @@ param(
     [string]$Token = "",
     [string]$Owner = "chenqwe779",
     [string]$Repo = "CurioTV2",
-    [string]$Tag = "v1.1",
-    [string]$Dist = "D:\deepseek\1\tvbrowser\dist14",
+    [string]$Tag = "v1.0",
+    [string]$Dist = "dist",
     [string]$Proxy = "http://127.0.0.1:7897"
 )
 

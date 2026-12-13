@@ -28,16 +28,16 @@
 ```powershell
 $py="C:\Users\ocean\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
 
-& $py "D:\deepseek\1\tools_mkmanifest.py" `
+& $py "tools_mkmanifest.py" `
     --repo chenqwe779/CurioTV `
     --tag v1.9 `
     --version-code 10 `
     --version-name 1.9 `
     --notes "1.9 更新：`n1. 加了可编辑清单地址`n2. 加了从 U 盘本地装`n3. 下载断点续传" `
-    --out "D:\deepseek\1\tvbrowser\dist6\update.json"
+    --out "dist\update.json"
 ```
 
-跑完 `D:\deepseek\1\tvbrowser\dist6\` 里就是可以直接上传的一整套：
+跑完 `dist\` 里就是可以直接上传的一整套：
 
 ```
 dist6/
@@ -71,7 +71,7 @@ https://github.com/chenqwe779/CurioTV/releases/download/v1.10/CurioTV-arm32.apk
 命令行操作（有 gh 的话更快）：
 
 ```powershell
-gh release create v1.14 D:\deepseek\1\tvbrowser\dist6\*.apk --title "1.13" --notes "1.13"
+gh release create v1.14 dist\*.apk --title "1.13" --notes "1.13"
 ```
 
 ---
@@ -83,7 +83,7 @@ gh release create v1.14 D:\deepseek\1\tvbrowser\dist6\*.apk --title "1.13" --not
 或者命令行：
 
 ```powershell
-cd D:\deepseek\1\tvbrowser\dist6
+cd dist
 git init
 git add update.json
 git commit -m "manifest 1.9"
@@ -125,14 +125,14 @@ public static final String DEFAULT_URL =
 
 ## 五半、一条命令发布（推荐）
 
-仓库建好之后，剩下的（建 Release、传四个 apk、推 update.json）用 `D:\deepseek\1\publish.ps1` 一把做完：
+仓库建好之后，剩下的（建 Release、传四个 apk、推 update.json）用 `.\publish.ps1` 一把做完：
 
 ```powershell
 # 交互式，会让你粘 token
-powershell -ExecutionPolicy Bypass -File D:\deepseek\1\publish.ps1
+powershell -ExecutionPolicy Bypass -File .\publish.ps1
 
 # 或者
-powershell -ExecutionPolicy Bypass -File D:\deepseek\1\publish.ps1 -Token ghp_xxxx -Tag v1.10
+powershell -ExecutionPolicy Bypass -File .\publish.ps1 -Token ghp_xxxx -Tag v1.10
 ```
 
 token 从 `Settings → Developer settings → Personal access tokens` 生成，Classic 勾 `repo` 就够；Fine-grained 需要 `Contents: Read and write`。
