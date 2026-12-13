@@ -228,7 +228,6 @@ public class MainActivity extends AppCompatActivity {
         // 把用户存下来的订阅链接先解析成节点，首页与 VPN 面板都要用
         try { Node.loadCustom(prefs.subLinkList()); } catch (Throwable ignored) { }
         buildQuickTiles();
-        buildKeyboard();
         buildNodeList();
         wireTopbar();
         wireMenu();
@@ -888,12 +887,13 @@ public class MainActivity extends AppCompatActivity {
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setBackgroundResource(R.drawable.bg_site);
             t.setFocusable(true);
+            t.setFocusableInTouchMode(true);   // 触屏模式后方向键也要能落到站点格
             t.setClickable(true);
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
             lp.width = w - dp(8);
             lp.height = dp(52);
             lp.setMargins(dp(4), dp(4), dp(4), dp(4));
-            lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+            lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1);
             t.setLayoutParams(lp);
             final String url = site[1];
             final String label = site[0];
@@ -1131,7 +1131,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void goBack() {
-        if (keyboardOpen) { hideKeyboard(); return; }
+        if (keyboardOpen) { hideKeyboard(); hideIme(); return; }
         if (fullView != null) {
             if (fullCallback != null) fullCallback.onCustomViewHidden();
             fullHost.removeAllViews();
@@ -2350,6 +2350,7 @@ public class MainActivity extends AppCompatActivity {
             t.setFocusable(true);
             t.setFocusableInTouchMode(true);
             t.requestFocus();
+            keyboardOpen = true;        // 光标让位给输入法
             int n = t.getText() == null ? 0 : t.getText().length();
             t.setSelection(n);
             InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -2369,6 +2370,8 @@ public class MainActivity extends AppCompatActivity {
             View f = getCurrentFocus();
             if (im != null && f != null) im.hideSoftInputFromWindow(f.getWindowToken(), 0);
         } catch (Throwable ignored) { }
+        keyboardOpen = false;
+        applyCursorVisible();
     }
 
     private void hideKeyboard() {
@@ -2706,6 +2709,18 @@ public class MainActivity extends AppCompatActivity {
                     case KeyEvent.KEYCODE_ENTER:
                         return true;
                 }
+            }
+        }
+
+        // 光标关掉时，首页靠焦点导航：先把焦点从 root 挪到搜索框，
+        // 否则方向键永远停在 root 上，站点格选不中。
+        if (!cursorOn && !pageVisible && action == KeyEvent.ACTION_DOWN
+                && (kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_DPAD_UP
+                    || kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            View f = getCurrentFocus();
+            if (f == null || f == root) {
+                homeInput.requestFocus();
+                return true;
             }
         }
 
