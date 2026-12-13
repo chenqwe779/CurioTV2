@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 更新包下载到 getExternalFilesDir("updates")，对应 /Android/data/<pkg>/files/updates/ -->
+    <external-files-path name="updates" path="updates/" />
+    <files-path name="inner_updates" path="updates/" />
+</paths>

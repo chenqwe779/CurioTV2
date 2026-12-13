@@ -1,0 +1,29 @@
+{
+  "_说明": "这是曲奇 TV 的在线更新清单样例。放到任何能公网访问的地方（静态文件服务器 / OSS / GitHub raw / 自家小服务器）都可以，应用只认 JSON 字段名。",
+  "_注意": "每个架构的包大小和 sha256 必须分开给（sizeXxx / sha256Xxx）。如果只给全局 size / sha256，arm32 的电视会拿 arm64 的哈希去校验，必然失败。",
+
+  "versionCode": 9,
+  "versionName": "1.8",
+  "notes": "1. 第一条写清楚改了什么\n2. 第二条写新增功能\n3. 不要写太长，面板上大概能显示 4~6 行",
+
+  "arm32":     "https://example.com/curio/CurioTV-arm32.apk",
+  "arm64":     "https://example.com/curio/CurioTV-arm64.apk",
+  "x86":       "https://example.com/curio/CurioTV-x86_64.apk",
+  "universal": "https://example.com/curio/CurioTV-universal.apk",
+
+  "sizeArm32": 16143530,
+  "sha256Arm32": "13c4393eace09c1c9fd2b3243ddcb32fb15a80528b3ebfc3d4075aad81107ca6",
+
+  "sizeArm64": 15778232,
+  "sha256Arm64": "2c8d23c7cc4ffb768484330843973761a1fdaf7bf68e156245e7cb202ec5ec1e",
+
+  "sizeX86": 17076675,
+  "sha256X86": "a2c4d3c9b8340397cf7c0734d53cad3a8bd203f0d921c5a12467d731079b1b06",
+
+  "sizeUniversal": 42624365,
+  "sha256Universal": "62bd2d4439f77f02e10bcc5d765cb06eb01442af95836b62d61e2bb1c5a6b8ed",
+
+  "_兜底": "下面两个是可选的全局兜底值，只在对应架构没写 sizeXxx / sha256Xxx 时生效",
+  "size": 16143530,
+  "sha256": "13c4393eace09c1c9fd2b3243ddcb32fb15a80528b3ebfc3d4075aad81107ca6"
+}

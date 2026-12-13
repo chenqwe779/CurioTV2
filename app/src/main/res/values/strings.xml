@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Curio TV</string>
+    <string name="vpn_channel_name">Curio VPN</string>
+    <string name="hint_address">输入网址或搜索内容</string>
+</resources>

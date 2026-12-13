@@ -1,0 +1,56 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.curio.tv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.curio.tv"
+        minSdk 21
+        targetSdk 34
+        versionCode 2
+        versionName "1.1"
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+
+    // 三个架构各出一个包（电视一般是 32 位或 64 位 ARM），外加一个全架构通用包。
+    // 32 位老电视装 arm64 包会直接报 NO_MATCHING_ABIS / 「应用未安装」。
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            universalApk true
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    // 内置的 Xray 核心以 libxray.so 形式随包分发，必须真的解出来才能 exec
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures { buildConfig true }
+    lint { abortOnError false }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.webkit:webkit:1.10.0'
+}
