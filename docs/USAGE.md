@@ -222,7 +222,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 实测（模拟器 `emulator-5554`，release x86_64）：
 
 - 点「手机添加」→ 日志 `I CurioSubSrv: listening on 8899 ip=10.0.2.15 persistent=true`、`I CurioSub: phone add on http://10.0.2.15:8899`；面板出现青色地址行。
-- `GET /` 返回 3063 字节，含 `已有 2 个`、两张节点卡片（`US-01-copy` / `JP-01-copy`）和对应的 `name="del"` 隐藏域。
+- `GET /` 返回 3063 字节，含 `已有 2 个`、两张节点卡片（`US-copy` / `JP-copy`）和对应的 `name="del"` 隐藏域。
 - `POST links=ss://…example.com:8388#Phone-Added` → 200「已收到 ✓」「电视上现在有 3 个节点」；电视面板同步变成「自己的 3 个节点（长按可删）」；再刷新手机页显示 `已有 3 个` 且 `Phone-Added` 在列。
 - `POST del=ss://…#Phone-Added` → 200「已删掉 1 个节点 ✓」「电视上现在有 2 个节点」；页面刷新后 `已有 2 个`、`Phone-Added` 消失。
 - 再点一次「手机添加」→ 按钮回到「手机添加」、地址行消失、`accept end: Socket closed`（端口释放）。
@@ -243,7 +243,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File publish.ps1 -Token ghp_xxx
 实测（模拟器 `emulator-5554`，release x86_64）：
 
 - 装完首次打开 VPN 面板：列表只有 `⚡ 本机中继`，下面是「订阅链接」「粘贴节点」，第三行文案「还没有节点，点上面的「订阅链接」或「粘贴节点」加一个」。**面板里已经没有口令行了。**
-- 点「订阅链接」→ 局域网表单录入 `http://10.0.2.2:8006/sub.txt` → 面板出现 `🌐 US-01-copy` / `🌐 JP-01-copy` 两行，标签是 `🌐 VLESS · Reality · TCP · us1.oh-node.com:443`，计数「自己加了 2 个（本次 +2）」。
+- 点「订阅链接」→ 局域网表单录入 `http://10.0.2.2:8006/sub.txt` → 面板出现 `🌐 US-copy` / `🌐 JP-copy` 两行，标签是 `🌐 VLESS · Reality · TCP · node-a.example.com:443`，计数「自己加了 2 个（本次 +2）」。
 - 点 `US-01-copy` → 系统 VPN 授权弹窗 → `OK` → `tun0` 起来（`inet 10.111.0.2/32`），日志 `I CurioXray: accepted tcp:8.8.8.8:853 [socks -> proxy]`、`D CurioTun: flow 1.1.1.1:853 -> 203B`。
 - `adb forward tcp:11808/11809` 后：`curl --socks5-hostname 127.0.0.1:11808 https://api.ipify.org` = **54.176.183.103**；`-x http://127.0.0.1:11809 https://www.youtube.com/` = **200 / 2.78s**。即自己加的节点真的出国了。
 - 应用内更新面板：清单地址显示 `https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`，拉到「已是最新版本（1.0）」「（清单来自 主地址）」，日志 `I CurioUpdate: manifest ok from https://raw.githubusercontent.com/chenqwe779/CurioTV2/main/update.json`。

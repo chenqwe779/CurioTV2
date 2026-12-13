@@ -1,0 +1,18 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1",
+  "notes": "1.1 手机加节点：VPN 面板多了「手机添加」，手机浏览器打开电视给的地址，就能看当前节点、加订阅或单条链接、删节点，全在手机上完成，不用遥控器打字。",
+  "manifestCdn": "https://cdn.jsdelivr.net/gh/chenqwe779/CurioTV2@main/update.json",
+  "arm32": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.1/CurioTV-arm32.apk",
+  "sizeArm32": 16169810,
+  "sha256Arm32": "291517469a3c3bfec527215da10956ad2f61c870b7857eb911524455f124ce20",
+  "arm64": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.1/CurioTV-arm64.apk",
+  "sizeArm64": 15804532,
+  "sha256Arm64": "716ef4259e54cae4ce5ceabab659d60f54014cd4dbc2595e1ec3a864ed312c70",
+  "x86": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.1/CurioTV-x86_64.apk",
+  "sizeX86": 17102969,
+  "sha256X86": "55fdddb29f118b0a4014d910142f0fa51c65f3d228472ec650ce5e678d671be4",
+  "universal": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.1/CurioTV-universal.apk",
+  "sizeUniversal": 42650649,
+  "sha256Universal": "23c0fbfe94f3214e3ffc59370fe7280bb4279ef32daa7f45dff010f1edde132d"
+}
