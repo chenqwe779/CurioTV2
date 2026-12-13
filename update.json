@@ -1,0 +1,18 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0",
+  "notes": "1.0 全新开始：去掉全部内置节点，装完就是空的。节点自己加（订阅链接 / 粘贴 vless、trojan、ss、socks5 链接）。首页两栏仪表盘：左边常用站点 3 列，右边设置卡片。修了第一次点搜索框不弹键盘、加载失败停旧页、键盘盖住输入框三个毛病。",
+  "manifestCdn": "https://cdn.jsdelivr.net/gh/chenqwe779/CurioTV2@main/update.json",
+  "arm32": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.0/CurioTV-arm32.apk",
+  "sizeArm32": 16165568,
+  "sha256Arm32": "59c112a62084a0d7617ae081cd1aa30405de43d94b1f949338e2231b555c96da",
+  "arm64": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.0/CurioTV-arm64.apk",
+  "sizeArm64": 15800283,
+  "sha256Arm64": "48a2ae03e8502bbf9dd7c8402a5010e4ef8e096e76fb11575299e23fde3ac4ad",
+  "x86": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.0/CurioTV-x86_64.apk",
+  "sizeX86": 17098716,
+  "sha256X86": "200528a2f89683bd03025a5f042218c99151dfd74578ad6f7f6078c0f78c1206",
+  "universal": "https://github.com/chenqwe779/CurioTV2/releases/download/v1.0/CurioTV-universal.apk",
+  "sizeUniversal": 42646401,
+  "sha256Universal": "324b77f07185e76eb79b00f8c1dcaebda03bc6deb0105b9223695de3b5f8895d"
+}
