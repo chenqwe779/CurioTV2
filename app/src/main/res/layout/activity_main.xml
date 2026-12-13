@@ -55,7 +55,7 @@
                     android:layout_weight="1"
                     android:background="@null"
                     android:hint="输入网址，或者想找的东西"
-                    android:imeOptions="actionGo"
+                    android:imeOptions="actionGo|flagNoExtractUi|flagNoFullscreen"
                     android:inputType="textUri"
                     android:paddingLeft="0dp"
                     android:paddingRight="12dp"
@@ -181,7 +181,7 @@
             android:paddingRight="16dp"
             android:singleLine="true"
             android:inputType="textUri"
-            android:imeOptions="actionGo" />
+            android:imeOptions="actionGo|flagNoExtractUi|flagNoFullscreen" />
 
         <TextView
             android:id="@+id/btnStar"
@@ -549,14 +549,16 @@
             android:ellipsize="end"
             android:visibility="gone" />
 
+        <!-- 隐形输入位：只用来挂系统输入法，屏幕上不占地方。 -->
         <EditText
             android:id="@+id/vpnSubEdit"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:alpha="0"
-            android:focusable="false"
-            android:focusableInTouchMode="false"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
             android:inputType="textUri"
+            android:imeOptions="actionGo|flagNoExtractUi|flagNoFullscreen"
             android:importantForAutofill="no" />
 
         <TextView
@@ -715,8 +717,9 @@
             android:layout_height="1dp"
             android:alpha="0"
             android:inputType="textUri"
-            android:focusable="false"
-            android:focusableInTouchMode="false" />
+            android:imeOptions="actionGo|flagNoExtractUi|flagNoFullscreen"
+            android:focusable="true"
+            android:focusableInTouchMode="true" />
 
         <ScrollView
             android:layout_width="match_parent"

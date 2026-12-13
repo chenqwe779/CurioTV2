@@ -27,6 +27,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.WebChromeClient;
@@ -213,6 +214,13 @@ public class MainActivity extends AppCompatActivity {
         } catch (Throwable ignored) { }
 
         bindViews();
+        // 外部链接（桌面图标、别的 App 分享过来）要真的打开，别落到首页当没发生
+        try {
+            Intent it0 = getIntent();
+            if (it0 != null && Intent.ACTION_VIEW.equals(it0.getAction()) && it0.getData() != null) {
+                pendingUrl = it0.getData().toString();
+            }
+        } catch (Throwable ignored) { }
         // 切主题会 recreate()，把当时那页接回来，别一脚踹回首页。
         String restore = pendingUrl;
         pendingUrl = null;
@@ -496,29 +504,15 @@ public class MainActivity extends AppCompatActivity {
         homeSites = findViewById(R.id.homeSites);
 
         // 电视上没有软键盘，输入一律走自绘键盘；
-        // 焦点落上去不弹键盘（否则一按菜单键就被键盘糊住），按确定键才弹。
-        if (Build.VERSION.SDK_INT >= 21) {
-            homeInput.setShowSoftInputOnFocus(false);
-            addr.setShowSoftInputOnFocus(false);
-        }
-        // 用 OnTouch 而不是 OnClick：EditText 第一次被点只是拿到焦点（焦点变化吃掉了 click），
-        // 表现为「搜索框要点两次才弹键盘」。在 ACTION_UP 里直接弹，一次就够。
-        homeInput.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_UP) {
-                v.requestFocus();
-                showKeyboard(homeInput);
-            }
-            return true;
-        });
-        addr.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_UP) {
-                v.requestFocus();
-                showKeyboard(addr);
-            }
-            return true;
-        });
+        // 输入走系统自带输入法：手机、电视盒子上都有，比自绘那套顺手得多。
+        // 自绘键盘只留给「清单地址」「订阅链接」这两个电视上没人给装输入法的角落。
+        homeInput.setOnClickListener(v -> showIme(homeInput));
+        addr.setOnClickListener(v -> showIme(addr));
         homeInput.setOnEditorActionListener((v, a, e) -> { go(); return true; });
         addr.setOnEditorActionListener((v, a, e) -> { go(); return true; });
+        // 这两个隐形框挂系统输入法，回车/软键盘上的「完成」也要能提交。
+        updUrlEdit.setOnEditorActionListener((v, a, e) -> { go(); return true; });
+        vpnSubEdit.setOnEditorActionListener((v, a, e) -> { go(); return true; });
 
         findViewById(R.id.homeGo).setOnClickListener(v -> go());
     }
@@ -1068,6 +1062,7 @@ public class MainActivity extends AppCompatActivity {
         String q = raw == null ? "" : raw.trim();
         if (q.isEmpty()) { showToast("先输入点东西"); return; }
         hideKeyboard();
+        hideIme();
         loadUrl(normalize(q));
     }
 
@@ -2324,33 +2319,14 @@ public class MainActivity extends AppCompatActivity {
      * @param hint 非空时在键盘顶上显示一行提示（订阅框用来说「手机打开这个地址就能填」）。
      *             面板里的说明文字会被键盘挡住，所以提示得挪到键盘自己身上。
      */
+    /** 统一入口：走系统输入法。hint 非空时用 toast 提示一句。 */
     private void showKeyboard(EditText target, String hint) {
-        kbTarget = target;
-        keyboardOpen = true;
-        keyboard.setVisibility(View.VISIBLE);
-        if (kbHint != null) {
-            if (hint != null && !hint.isEmpty()) {
-                kbHint.setText(hint);
-                kbHint.setVisibility(View.VISIBLE);
-            } else {
-                kbHint.setVisibility(View.GONE);
-            }
-        }
-        kbGrid.requestFocus();
-        if (kbDone != null) {
-            kbDone.setText(target == updUrlEdit ? "保存地址"
-                    : target == vpnSubEdit ? "加进节点列表" : "完成并前往");
-        }
+        if (target == null) return;
+        hideKeyboard();
+        kbTarget = target;              // go() 靠它判断这次回车是「开网页」还是「存清单/存订阅」
         pointer.show(false);
-        // 地址栏里的旧 URL 全选中：一按键盘就直接覆盖，不用先一格格删。
-        // 遥控器上没有 Ctrl+A，也没有鼠标拖选，全选是唯一能让「改网址」不痛苦的办法。
-        try {
-            Editable e = target.getText();
-            if (e != null && e.length() > 0) target.setSelection(0, e.length());
-            target.setCursorVisible(true);
-        } catch (Throwable ignored) { }
-        refreshSuggestions();
-        refreshEcho();
+        if (hint != null && !hint.isEmpty()) showToast(hint);
+        showIme(target);
     }
 
     /**
@@ -2367,11 +2343,39 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 弹系统输入法。隐形输入位（订阅框/清单地址）在屏幕外 1dp，得先让它可聚焦再强弹一次。 */
+    private void showIme(EditText t) {
+        if (t == null) return;
+        try {
+            t.setFocusable(true);
+            t.setFocusableInTouchMode(true);
+            t.requestFocus();
+            int n = t.getText() == null ? 0 : t.getText().length();
+            t.setSelection(n);
+            InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (im == null) return;
+            // 隐形框高度只有 1dp，SHOW_IMPLICIT 有时被系统判成「没必要弹」，补一次强制。
+            im.showSoftInput(t, InputMethodManager.SHOW_FORCED);
+            t.postDelayed(() -> {
+                try { im.showSoftInput(t, InputMethodManager.SHOW_FORCED); } catch (Throwable ignored) { }
+            }, 120);
+        } catch (Throwable ignored) { }
+    }
+
+    /** 收系统输入法。 */
+    private void hideIme() {
+        try {
+            InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            View f = getCurrentFocus();
+            if (im != null && f != null) im.hideSoftInputFromWindow(f.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+    }
+
     private void hideKeyboard() {
         keyboardOpen = false;
-        keyboard.setVisibility(View.GONE);
+        if (keyboard != null) keyboard.setVisibility(View.GONE);
         kbTarget = null;
-        suggStrip.setVisibility(View.GONE);
+        if (suggStrip != null) suggStrip.setVisibility(View.GONE);
         SubServer.stopIfTransient();     // 键盘收起：一次性表单页失效，手机模式不动
         applyCursorVisible();
     }
@@ -2753,6 +2757,18 @@ public class MainActivity extends AppCompatActivity {
     /** 资源色转 #RRGGBB，给内嵌 HTML 用（网页里吃不到 @color）。 */
     private String hex(int colorRes) {
         return String.format("#%06X", 0xFFFFFF & getResources().getColor(colorRes));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        try {
+            if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())
+                    && intent.getData() != null) {
+                loadUrl(intent.getData().toString());
+            }
+        } catch (Throwable ignored) { }
     }
 
     @Override
