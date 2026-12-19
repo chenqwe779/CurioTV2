@@ -13,6 +13,8 @@ import android.util.Log;
 
 import com.curio.tv.Prefs;
 
+import java.util.concurrent.atomic.AtomicLong;
+
 /**
  * Curio TV 的隧道服务。
  *
@@ -41,6 +43,17 @@ public class CurioVpnService extends VpnService {
     /** 隧道（tun）已建立并开始转发。 */
     private static volatile boolean sTunnelUp = false;
 
+    /**
+     * 连接代号。每次「连接 / 断开」都 +1；后台建隧道线程在每个阻塞步骤之后核对它，
+     * 对不上就说明已被更新的请求或「断开」取代，立刻收手 —— 否则会出现
+     * 「点了断开，几秒后隧道自己又连上」或者两条线程互相关掉对方的核心。
+     */
+    private static final AtomicLong GEN = new AtomicLong();
+    /** startTunnel 串行化：同一时刻只允许一条建隧道流程在跑，后来的排队并按 GEN 判废。 */
+    private static final Object START_LOCK = new Object();
+    /** 只保护 started / sTunnelUp 这两个状态位的提交，里面不做任何阻塞操作。 */
+    private static final Object STATE_LOCK = new Object();
+
     public static String stateText() { return sStateText; }
     public static String nodeName() { return sNodeName; }
     /** 隧道是否真的建起来了。不能靠状态文案判断 —— 降级时文案不以「已连接」开头。 */
@@ -57,17 +70,24 @@ public class CurioVpnService extends VpnService {
             return START_NOT_STICKY;
         }
         final String nodeId = intent != null ? intent.getStringExtra("node") : null;
+        final long my = GEN.incrementAndGet();
         // startForegroundService 要求 5 秒内必须 startForeground，否则系统直接崩掉进程。
-        // 现在自检挪到了后台线程，可能十几秒才出结果，所以先挂一个「正在连接」的通知顶上。
+        // 自检挪到了后台线程，可能十几秒才出结果，所以先挂一个「正在连接」的通知顶上。
         sStateText = "正在连接";
+        sFellBack = false;
         postNotification("Curio VPN 正在连接", "正在自检节点…");
         // 建隧道要连外网自检（阻塞 socket），主线程干这个会被 Android 直接掐掉，
         // 表现就是每个节点都「不通」然后永远降级直连。
         new Thread(() -> {
             try {
-                startTunnel(nodeId);
+                startTunnel(nodeId, my);
             } catch (Throwable t) {
                 Log.e(TAG, "startTunnel failed", t);
+                if (GEN.get() == my) {
+                    sStateText = "建立失败";
+                    sTunnelUp = false;
+                    postNotification("隧道建立失败", String.valueOf(t.getMessage()));
+                }
             }
         }, "curio-vpn-start").start();
         return START_STICKY;
@@ -79,7 +99,15 @@ public class CurioVpnService extends VpnService {
         super.onRevoke();
     }
 
-    private void startTunnel(String nodeId) {
+    /** 排队入口：同一时刻只有一条建隧道流程；轮到自己时已被取代就直接退出。 */
+    private void startTunnel(String nodeId, long my) {
+        synchronized (START_LOCK) {
+            if (GEN.get() != my) return;
+            startTunnelLocked(nodeId, my);
+        }
+    }
+
+    private void startTunnelLocked(String nodeId, long my) {
         // 服务可能在独立进程里跑：先把自己存的订阅节点重新解析一遍。
         Node.loadCustom(new Prefs(this).subLinkList());
         // 内置节点是密文，独立进程里也要按存下来的口令再解一次，否则 byId 返回 null。
@@ -109,7 +137,9 @@ public class CurioVpnService extends VpnService {
         boolean split = new Prefs(this).splitTunnel();
         sFellBack = false;
         boolean coreUp = XrayCore.start(this, node, split);
+        if (GEN.get() != my) return;
         boolean usable = coreUp && (node.isDirect() || reachable());
+        if (GEN.get() != my) return;
         if (!usable && !node.isDirect()) {
             // 节点不通时宁可降级成本机直连中继，也不能把用户的网络掐死
             Log.w(TAG, "node unreachable (" + XrayCore.lastError() + "), falling back to direct relay");
@@ -119,6 +149,7 @@ public class CurioVpnService extends VpnService {
                 sFellBack = true;
                 boolean ok = XrayCore.start(this, d, split);
                 Log.w(TAG, "direct relay core: " + ok);
+                if (GEN.get() != my) return;
             }
         }
 
@@ -144,21 +175,32 @@ public class CurioVpnService extends VpnService {
             } catch (Exception ignored) { }
         }
 
+        ParcelFileDescriptor fd;
         try {
-            pfd = b.establish();
+            fd = b.establish();
         } catch (Exception e) {
             Log.e(TAG, "establish failed: " + e.getMessage());
-            sStateText = "建立失败";
-            XrayCore.stop();
-            postNotification("隧道建立失败", String.valueOf(e.getMessage()));
+            if (GEN.get() == my) {
+                sStateText = "建立失败";
+                XrayCore.stop();
+                postNotification("隧道建立失败", String.valueOf(e.getMessage()));
+            }
             return;
         }
-        if (pfd == null) {
-            sStateText = "未获授权";
-            XrayCore.stop();
-            postNotification("隧道未获授权", "请在系统弹窗中允许");
+        // 建隧道的过程里用户点了断开 / 换了节点：这个 fd 不能留下，否则隧道会「复活」
+        if (GEN.get() != my) {
+            if (fd != null) try { fd.close(); } catch (Exception ignored) { }
             return;
         }
+        if (fd == null) {
+            if (GEN.get() == my) {
+                sStateText = "未获授权";
+                XrayCore.stop();
+                postNotification("隧道未获授权", "请在系统弹窗中允许");
+            }
+            return;
+        }
+        pfd = fd;
 
         // 3) 状态文案
         sNodeName = node.where();
@@ -175,12 +217,31 @@ public class CurioVpnService extends VpnService {
         }
 
         // 4) 自己的 TCP/UDP 栈，上游指向内置 SOCKS5
-        loop = new TunLoop(this, pfd, "127.0.0.1", XrayCore.port(), "", "", node.isDirect()
+        TunLoop l = new TunLoop(this, pfd, "127.0.0.1", XrayCore.port(), "", "", node.isDirect()
                 || !XrayCore.isRunning());
-        loopThread = new Thread(loop, "curio-tun");
-        started = true;
-        sTunnelUp = true;
-        loopThread.start();
+        Thread lt = new Thread(l, "curio-tun");
+        boolean aborted;
+        synchronized (STATE_LOCK) {
+            aborted = GEN.get() != my;
+            if (!aborted) {
+                loop = l;
+                loopThread = lt;
+                started = true;
+                sTunnelUp = true;
+            }
+        }
+        if (aborted) {
+            // 在提交前一刻被断开/替换：收拾掉刚建好的东西
+            l.stop();
+            if (pfd != null) {
+                try { pfd.close(); } catch (Exception ignored) { }
+                pfd = null;
+            }
+            XrayCore.stop();
+            return;
+        }
+        lt.start();
+        if (GEN.get() != my) return;
         postNotification("Curio VPN 已连接", sNodeName);
         // 只有真的用上了用户选的那个节点才写回偏好 —— 降级到本机中继时写回
         // 会把用户选的节点冲掉，下次开面板就找不到自己刚加的节点了。
@@ -189,31 +250,35 @@ public class CurioVpnService extends VpnService {
     }
 
     /**
-     * 真连一次外网：节点能出站才算可用。
-     * 两个目标各试一次 —— 只试 google 会把「能用但被墙掉 google」的节点误判成坏节点。
+     * 真连一次外网：节点能出站才算可用。每个目标独立判定，全部失败才判不可用 ——
+     * 只试一个目标会把「能用但那个目标不走/被屏蔽」的节点误判成坏节点。
      */
     private static boolean reachable() {
         if (!XrayCore.isRunning()) return false;
-        // 走 80：这里要真发一个 HTTP 请求看回包，443 上发明文不会有人应答。
-        // 目标必须挑「一定要过节点」的：bilibili 这类国内域名在分流里直接走 direct 出站，
-        // 拿它当探针的话，节点死了也会返回成功，等于没测。
-        if (XrayCore.verify("www.gstatic.com", 80, 4000)) return true;
-        if (XrayCore.verify("1.1.1.1", 80, 3000)) return true;
-        if (XrayCore.verify("1.0.0.1", 80, 3000)) return true;
+        // 走 80：这里要真发一个 HTTP 请求并读到回包。目标挑一定要过节点的公网地址，
+        // bilibili 这类国内域名在分流里直接走 direct 出站，拿来当探针等于没测。
+        if (XrayCore.verify("www.gstatic.com", 80, 5000)) return true;
+        if (XrayCore.verify("1.1.1.1", 80, 4000)) return true;
+        if (XrayCore.verify("1.0.0.1", 80, 4000)) return true;
+        if (XrayCore.verify("www.msftconnecttest.com", 80, 5000)) return true;
         Log.w(TAG, "verify failed: " + XrayCore.lastError());
         return false;
     }
 
     private void shutdown() {
+        GEN.incrementAndGet();
         shutdownQuiet();
         sStateText = "已断开";
+        sFellBack = false;
         stopForeground(true);
         stopSelf();
     }
 
     private void shutdownQuiet() {
-        started = false;
-        sTunnelUp = false;
+        synchronized (STATE_LOCK) {
+            started = false;
+            sTunnelUp = false;
+        }
         if (loop != null) { loop.stop(); loop = null; }
         if (loopThread != null) { loopThread.interrupt(); loopThread = null; }
         if (pfd != null) {
@@ -225,6 +290,8 @@ public class CurioVpnService extends VpnService {
 
     @Override
     public void onDestroy() {
+        // 系统回收服务也算一次「断开」：在途的建隧道线程必须作废
+        GEN.incrementAndGet();
         shutdownQuiet();
         super.onDestroy();
     }

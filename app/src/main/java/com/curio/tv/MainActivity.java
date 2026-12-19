@@ -1923,6 +1923,9 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** 轮询代号：每次「连接 / 断开」都换代，旧的一串 postDelayed 看到代号变了就自己闭嘴。 */
+    private int vpnWatchSeq = 0;
+
     private void startVpn(String nodeId) {
         Intent i = new Intent(this, CurioVpnService.class);
         i.setAction(CurioVpnService.ACTION_START);
@@ -1932,28 +1935,44 @@ public class MainActivity extends AppCompatActivity {
         showToast("正在自检节点…");
         // 自检要连外网，十几秒才出结果 —— 只 updateTiles 一次的话面板会一直停在
         // 「未连接」，等用户再点一下才发现连上了（或者降级了）。这里轮询到有结果为止。
-        watchVpnStart(0);
+        watchVpnStart(++vpnWatchSeq, 0, false);
     }
 
-    private void watchVpnStart(int tick) {
+    /**
+     * 轮询建隧道进度。
+     *
+     * @param seq          本次连接的代号，换代即作废
+     * @param tick         第几次轮询
+     * @param sawConnecting 之前是否真的见过「正在连接」—— 冷启动时服务还没收到 Intent，
+     *                     状态停留在上一次的「已断开」，不能据此误判成「失败」
+     */
+    private void watchVpnStart(int seq, int tick, boolean sawConnecting) {
         ui.postDelayed(() -> {
+            if (seq != vpnWatchSeq) return;
             updateTiles();
-            boolean settled = CurioVpnService.isRunning() || !CurioVpnService.isConnecting();
-            if (settled || tick >= 20) {
-                if (CurioVpnService.isRunning()) {
-                    showToast(CurioVpnService.fellBack()
-                            ? "节点没连上，已切到本机直连"
-                            : "隧道已启动：" + CurioVpnService.nodeName());
-                } else {
-                    showToast("没能建立隧道");
-                }
+            boolean running = CurioVpnService.isRunning();
+            boolean connecting = CurioVpnService.isConnecting();
+            // 已连上；或者服务真的动过（见过「正在连接」/ 现在就是）并且已经出了结果；
+            // 或者给了 3 次轮询（约 3.6 秒）还完全没有动静；或者总时长到了上限
+            boolean settled = running
+                    || (!connecting && (sawConnecting || tick >= 3))
+                    || tick >= 40;
+            if (!settled) {
+                watchVpnStart(seq, tick + 1, sawConnecting || connecting);
                 return;
             }
-            watchVpnStart(tick + 1);
-        }, 1500);
+            if (running) {
+                showToast(CurioVpnService.fellBack()
+                        ? "节点没连上，已切到本机直连"
+                        : "隧道已启动：" + CurioVpnService.nodeName());
+            } else {
+                showToast("没能建立隧道");
+            }
+        }, tick == 0 ? 600 : 1500);
     }
 
     private void stopVpn() {
+        vpnWatchSeq++;          // 还在排队的轮询全部作废，免得断开后又弹「隧道已启动」
         Intent i = new Intent(this, CurioVpnService.class);
         i.setAction(CurioVpnService.ACTION_STOP);
         startService(i);

@@ -302,9 +302,9 @@ public final class Node {
         if (uuid.isEmpty() || host.isEmpty()) return null;
 
         String sec = pick(p.q, "security", "tls").toLowerCase(Locale.US);
-        // 缺省按 TLS 处理（与 trojan 一致）：vless 链接不写 security 时，各家面板
-        // 生成的默认都是 tls；写成 none 会让 core 拒绝启动，整个节点废掉。
-        if (sec.isEmpty()) sec = "tls";
+        // 链接里不写 security 按标准就是明文（和 v2rayN 等客户端一致），Node 只负责如实解析。
+        // Xray 26 拒收公网地址的无加密 vless，由 XrayCore.start() 自动加 TLS 重试一次。
+        if (sec.isEmpty()) sec = "none";
         String net = pick(p.q, "type", "network").toLowerCase(Locale.US);
         if (net.isEmpty()) net = "tcp";
         if ("tcp".equals(net) && "reality".equals(sec) && pick(p.q, "pbk", "publicKey").isEmpty()) {

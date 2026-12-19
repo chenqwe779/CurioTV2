@@ -5,9 +5,11 @@ import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
 import java.io.DataInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -15,7 +17,9 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * tun 事件循环。
@@ -42,6 +46,12 @@ final class TunLoop implements Runnable {
 
     private final Map<Integer, TcpFlow> tcp = new ConcurrentHashMap<>();
     private final Map<Integer, UdpFlow> udp = new ConcurrentHashMap<>();
+    /**
+     * 刚关掉的流（key → 过期时间戳）。
+     * 我们回 FIN 之后客户端还会回一个纯 ACK；那时流已从 tcp 表里删掉，
+     * 不记住的话会被当成「不存在的连接」挨一发 RST，浏览器可能把已经收到的响应丢掉。
+     */
+    private final Map<Integer, Long> zombies = new ConcurrentHashMap<>();
     private final DnsCache dns = new DnsCache();
     private final PacketWriter writer;
 
@@ -64,6 +74,7 @@ final class TunLoop implements Runnable {
         for (UdpFlow u : udp.values()) u.close();
         tcp.clear();
         udp.clear();
+        zombies.clear();
         writer.close();
     }
 
@@ -133,6 +144,7 @@ final class TunLoop implements Runnable {
             }
             TcpFlow nf = new TcpFlow(this, writer, srcIp, srcPort, dstIp, dstPort, seq, win);
             tcp.put(key, nf);
+            zombies.remove(key);          // 同一四元组被复用：旧的墓碑作废
             writer.write(Packets.buildTcp(dstIp, dstPort, srcIp, srcPort,
                     nf.snd(), seq + 1, 0x12, null, 65535, 1400));
             nf.synSent();            // SYN 吃掉 ISN，数据从 ISN+1 起（差一就会静默丢包）
@@ -141,6 +153,11 @@ final class TunLoop implements Runnable {
         }
 
         if (f == null) {
+            Long z = zombies.get(key);
+            if (z != null) {
+                if (z < System.currentTimeMillis()) zombies.remove(key, z);
+                else if (!syn) return;    // 已关闭连接的尾巴（给 FIN 的 ACK、重传的 FIN）：吞掉，不回 RST
+            }
             if (!rst && ackF) {
                 writer.write(Packets.buildTcp(dstIp, dstPort, srcIp, srcPort, ack, seq + plLen,
                         0x14, null, 65535, 0));
@@ -150,7 +167,13 @@ final class TunLoop implements Runnable {
 
         if (rst) { tcp.remove(key); f.close(); return; }
 
-        if (plLen > 0) f.ackIn(seq, payload);
+        if (plLen > 0) {
+            f.ackIn(seq, payload);
+            // 收到数据立刻单独回一个纯 ACK。以前 ACK 号只搭在上游回包上带出去，
+            // 上传 / 服务端响应慢的时候客户端一直收不到确认，只能反复 RTO 重传。
+            writer.write(Packets.buildTcp(dstIp, dstPort, srcIp, srcPort, f.snd(), f.rcvNxt(),
+                    0x10, null, 65535, 0));
+        }
 
         if (fin) {
             f.ackIn(seq + plLen + 1, null);
@@ -177,21 +200,34 @@ final class TunLoop implements Runnable {
 
         if (dstPort == DNS_PORT) {
             final String qname = Packets.dnsName(payload, 0);
-            CachedAnswer hit = dns.get(qname);
-            if (hit != null) {
-                byte[] ans = DnsCache.reply(payload, hit.ip, hit.ttl);
-                if (ans != null) {
-                    writer.write(Packets.buildUdp(dstIp, dstPort, srcIp, srcPort, ans));
-                    return;
+            final int qtype = Packets.dnsType(payload, 0);
+            // AAAA（IPv6）查询直接回「无此记录」：TUN 只跑 IPv4，把 AAAA 转给上游
+            // 要么白等一轮超时，要么拿回 v6 地址让浏览器去连一条不存在的路。
+            // 而且缓存里存的只有 A 记录，绝不能拿 A 去答 AAAA。
+            if (qtype == 28) {
+                byte[] none = DnsCache.emptyReply(payload);
+                if (none != null) writer.write(Packets.buildUdp(dstIp, dstPort, srcIp, srcPort, none));
+                return;
+            }
+            if (qtype == 1) {
+                CachedAnswer hit = dns.get(qname);
+                if (hit != null) {
+                    byte[] ans = DnsCache.reply(payload, hit.ip, hit.ttl);
+                    if (ans != null) {
+                        writer.write(Packets.buildUdp(dstIp, dstPort, srcIp, srcPort, ans));
+                        return;
+                    }
                 }
             }
             final int rSrcIp = dstIp, rSrcPort = dstPort, rDstIp = srcIp, rDstPort = srcPort;
             new Thread(() -> {
-                byte[] up = resolve(payload, Packets.ipStr(dstIp), dstPort);
-                if (up == null) return;
-                int ip = DnsCache.firstA(up);
-                if (ip != 0 && !qname.isEmpty()) dns.put(qname, ip, 300);
-                writer.write(Packets.buildUdp(rSrcIp, rSrcPort, rDstIp, rDstPort, up));
+                Answer up = resolve(payload, Packets.ipStr(dstIp), dstPort);
+                if (up == null || up.msg == null) return;
+                int ip = DnsCache.firstA(up.msg);
+                // 只有经隧道拿到的答案才进缓存：明文 UDP 的结果可能被投毒 / 劫持，
+                // 缓存 300 秒等于把错的 IP 钉死；这次照样把答案还给客户端，但下次再问。
+                if (up.viaTunnel && qtype == 1 && ip != 0 && !qname.isEmpty()) dns.put(qname, ip, 300);
+                writer.write(Packets.buildUdp(rSrcIp, rSrcPort, rDstIp, rDstPort, up.msg));
             }, "curio-dns").start();
             return;
         }
@@ -218,19 +254,26 @@ final class TunLoop implements Runnable {
      * 用户看到的就是「VPN 一开，网站全打不开」。
      * 现在：隧道优先（不泄露），失败依次退到本地直连 UDP 的国内公共 DNS。
      */
-    private byte[] resolve(byte[] payload, String dstIp, int dstPort) {
+    /** 一次 DNS 解析的结果：报文 + 它是不是经隧道拿到的（决定能不能进缓存）。 */
+    static final class Answer {
+        final byte[] msg;
+        final boolean viaTunnel;
+        Answer(byte[] msg, boolean viaTunnel) { this.msg = msg; this.viaTunnel = viaTunnel; }
+    }
+
+    private Answer resolve(byte[] payload, String dstIp, int dstPort) {
         if (!direct) {
             byte[] up = DnsCache.forwardOverTcp(payload, proxyHost, proxyPort, user, pass);
-            if (up != null) return up;
+            if (up != null) return new Answer(up, true);
             Log.w(TAG, "dns via tunnel failed, falling back to local resolvers");
         }
         byte[] up = DnsCache.directUdp(payload, dstIp, dstPort);
-        if (up != null) return up;
+        if (up != null) return new Answer(up, false);
         String[] fallback = {"223.5.5.5", "119.29.29.29", "1.1.1.1"};
         for (String srv : fallback) {
             if (srv.equals(dstIp)) continue;
             up = DnsCache.directUdp(payload, srv, DNS_PORT);
-            if (up != null) return up;
+            if (up != null) return new Answer(up, false);
         }
         return null;
     }
@@ -271,9 +314,14 @@ final class TunLoop implements Runnable {
         private volatile int sndVal;
         private volatile int rcvNxt;
         private volatile Socket sock;
-        private final java.io.ByteArrayOutputStream pend =
-                new java.io.ByteArrayOutputStream();
+        /** 还没拨通上游前收到的请求数据（上限 256KB）。 */
+        private final ByteArrayOutputStream pend = new ByteArrayOutputStream();
         private volatile boolean pending = true;
+        /** 拨通后待发送的数据：tun 读线程只入队，由独立发送线程写 socket。 */
+        private final LinkedBlockingQueue<byte[]> outq = new LinkedBlockingQueue<>();
+        private static final byte[] END = new byte[0];
+        private static final int MAX_QUEUED = 256 * 1024;
+        private final AtomicInteger queued = new AtomicInteger();
         private final AtomicBoolean dead = new AtomicBoolean(false);
         private final Object sndLock = new Object();
 
@@ -283,8 +331,6 @@ final class TunLoop implements Runnable {
             this.writer = writer;
             this.cIp = cIp; this.cPort = cPort; this.sIp = sIp; this.sPort = sPort;
             // ISN 本身要给 SYN-ACK 用；数据从 ISN+1 开始（SYN 占掉一个序号）。
-            // 旧代码数据也从 ISN 开始，客户端当成重复段丢掉 ——
-            // 表现就是握手成功、目标也连上了，但响应永远收不到。
             this.sndVal = (int) (System.nanoTime() & 0x7fffffff);
             this.rcvNxt = theirSeq + 1;
         }
@@ -292,12 +338,7 @@ final class TunLoop implements Runnable {
         int snd() { return sndVal; }
         int rcvNxt() { return rcvNxt; }
 
-        /**
-         * SYN 占掉一个序号：SYN-ACK 发完必须把 sndVal 推进到 ISN+1，
-         * 后面第一段数据才是 ISN+1。否则客户端把数据段当成 SYN 的重传直接丢掉 ——
-         * 现象是 /proc/net/tcp 显示 ESTABLISHED、xray 也连上了目标，但响应永远回不来。
-         * 调用点固定在 onTcp 里 SYN-ACK 写出之后、open() 之前，不存在并发。
-         */
+        /** SYN 占掉一个序号：SYN-ACK 发完把 sndVal 推进到 ISN+1，后面第一段数据才是 ISN+1。 */
         void synSent() { sndVal = sndVal + 1; }
 
         void open(String host, int port, String user, String pass,
@@ -309,24 +350,28 @@ final class TunLoop implements Runnable {
                             : Socks5.connect(host, port, user, pass, dst, dstPort, 12000);
                     if (s == null) {
                         Log.w(TAG, "flow " + dst + ":" + dstPort + " dial failed (direct=" + direct + ")");
-                        close(); return;
+                        return;
                     }
-                    Log.i(TAG, "flow " + dst + ":" + dstPort + " dial ok, queued=" + pend.size());
                     s.setTcpNoDelay(true);
                     sock = s;
-                    // SOCKS 握手 / 拨号要几百毫秒，这期间客户端早就把 HTTP 请求发过来了。
-                    // 旧代码在 sock 还是 null 时直接丢了 payload —— 表现就是隧道通了、
-                    // SYN-ACK 也回了，但服务端永远收不到请求，页面一直转圈。
-                    byte[] queued;
+                    // 拨号期间客户端早就把 HTTP 请求发过来了：把攒下的先塞进发送队列。
+                    byte[] first;
                     synchronized (pend) {
-                        queued = pend.size() == 0 ? null : pend.toByteArray();
+                        first = pend.size() == 0 ? null : pend.toByteArray();
                         pend.reset();
                         pending = false;
                     }
-                    if (queued != null) {
-                        s.getOutputStream().write(queued);
-                        s.getOutputStream().flush();
+                    Log.i(TAG, "flow " + dst + ":" + dstPort + " dial ok, queued="
+                            + (first == null ? 0 : first.length));
+                    if (first != null && first.length > 0) {
+                        queued.addAndGet(first.length);
+                        outq.offer(first);
                     }
+                    // 发送线程独立：ackIn 只入队，绝不在 tun 读线程里阻塞写 socket，
+                    // 否则一条慢流（上传 / 服务端窗口满）会把整条隧道的收包全卡死。
+                    final Socket fs = s;
+                    new Thread(() -> txLoop(fs), "curio-flow-tx").start();
+
                     byte[] buf = new byte[4096];
                     int n;
                     while (!dead.get() && (n = s.getInputStream().read(buf)) > 0) {
@@ -341,10 +386,19 @@ final class TunLoop implements Runnable {
                             }
                             writer.write(Packets.buildTcp(sIp, sPort, cIp, cPort, seq, rcvNxt,
                                     0x18, data, 65535, 0));
-                            Log.d(TAG, "flow " + Packets.ipStr(sIp) + ":" + sPort
-                                    + " -> " + chunk + "B seq=" + seq);
                             off += chunk;
                         }
+                    }
+                    if (!dead.get()) {
+                        // 上游正常关闭（读到 EOF）：必须回 FIN 给客户端。
+                        // 旧代码从不发 FIN，靠 Connection: close 结束的响应只能一直挂到超时。
+                        int finSeq;
+                        synchronized (sndLock) {
+                            finSeq = sndVal;
+                            sndVal += 1;
+                        }
+                        writer.write(Packets.buildTcp(sIp, sPort, cIp, cPort, finSeq, rcvNxt,
+                                0x11, null, 65535, 0));
                     }
                 } catch (Exception e) {
                     Log.d(TAG, "flow " + Packets.ipStr(sIp) + ":" + sPort + " end: " + e.getMessage());
@@ -352,6 +406,22 @@ final class TunLoop implements Runnable {
                     close();
                 }
             }, "curio-flow").start();
+        }
+
+        /** 把队列里的数据按顺序写给上游；队列空时阻塞在 take()。 */
+        private void txLoop(Socket s) {
+            try {
+                OutputStream os = s.getOutputStream();
+                while (!dead.get()) {
+                    byte[] d = outq.take();
+                    if (d == END) break;
+                    queued.addAndGet(-d.length);
+                    os.write(d);
+                    os.flush();
+                }
+            } catch (Exception e) {
+                close();
+            }
         }
 
         private static Socket connectDirect(String dst, int port) {
@@ -364,30 +434,53 @@ final class TunLoop implements Runnable {
             }
         }
 
+        /**
+         * 客户端发来的一段数据。
+         * 先裁掉已经确认过的字节（重传 / 部分重叠），再把新字节交给上游 ——
+         * 旧代码来者不拒，客户端每重传一次就把同一段再写一遍，TLS 流直接被写坏。
+         */
         void ackIn(int seq, byte[] payload) {
-            if (seq >= rcvNxt) rcvNxt = seq + (payload == null ? 0 : payload.length);
-            if (payload != null && payload.length > 0) {
-                Socket s = sock;
-                if (s == null) {
-                    // 拨号还没完成：先攒着，open() 成功后一次性补发。
-                    synchronized (pend) {
-                        if (pending && pend.size() < 256 * 1024) pend.write(payload, 0, payload.length);
+            int len = payload == null ? 0 : payload.length;
+            if (len == 0) return;
+            if (seq < rcvNxt) {
+                int overlap = rcvNxt - seq;
+                if (overlap >= len) return;                 // 整段都是旧的
+                payload = Packets.slice(payload, overlap, len - overlap);
+                seq = rcvNxt;
+                len = payload.length;
+            }
+            rcvNxt = seq + len;
+            if (pending) {
+                synchronized (pend) {
+                    if (pending) {
+                        // 还没拨通：先攒着，open() 成功后一次性补发
+                        if (pend.size() + len <= MAX_QUEUED) pend.write(payload, 0, len);
+                        return;
                     }
-                    return;
-                }
-                try {
-                    s.getOutputStream().write(payload);
-                    s.getOutputStream().flush();
-                } catch (IOException e) {
-                    close();
                 }
             }
+            if (dead.get()) return;
+            if (queued.get() + len > MAX_QUEUED) {
+                Log.w(TAG, "flow " + Packets.ipStr(sIp) + ":" + sPort + " tx queue full, drop " + len + "B");
+                return;
+            }
+            queued.addAndGet(len);
+            outq.offer(payload);
         }
 
         void close() {
             if (!dead.compareAndSet(false, true)) return;
+            outq.offer(END);
             try { if (sock != null) sock.close(); } catch (IOException ignored) { }
-            owner.tcp.remove(TunLoop.flowKey(cIp, cPort, sIp, sPort));
+            int key = TunLoop.flowKey(cIp, cPort, sIp, sPort);
+            owner.tcp.remove(key, this);
+            owner.zombies.put(key, System.currentTimeMillis() + 8000);
+            if (owner.zombies.size() > 2048) {
+                long now = System.currentTimeMillis();
+                for (Map.Entry<Integer, Long> e : owner.zombies.entrySet()) {
+                    if (e.getValue() < now) owner.zombies.remove(e.getKey(), e.getValue());
+                }
+            }
         }
     }
 
@@ -526,6 +619,40 @@ final class TunLoop implements Runnable {
             } catch (Exception e) {
                 return null;
             }
+        }
+
+        /**
+         * 回一个「没有该类型的记录」的应答：NOERROR、0 条答案，只把问题原样带回。
+         * 用于打发 AAAA 查询 —— 让客户端立刻改用 A，而不是干等一轮超时。
+         */
+        static byte[] emptyReply(byte[] query) {
+            try {
+                int qEnd = questionEnd(query);
+                if (qEnd < 0) return null;
+                byte[] out = new byte[qEnd];
+                System.arraycopy(query, 0, out, 0, qEnd);
+                out[2] = (byte) 0x81;    // QR=1, RD=1
+                out[3] = (byte) 0x80;    // RA=1, RCODE=0
+                Packets.put16(out, 6, 0);   // ANCOUNT
+                Packets.put16(out, 8, 0);
+                Packets.put16(out, 10, 0);
+                return out;
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        /** 问题区（QNAME + QTYPE + QCLASS）结束位置；报文不完整返回 -1。 */
+        private static int questionEnd(byte[] query) {
+            int i = 12;
+            while (i < query.length) {
+                int len = query[i] & 0xff;
+                if (len == 0) { i += 1; break; }
+                if ((len & 0xc0) != 0) { i += 2; break; }
+                i += len + 1;
+            }
+            if (i + 4 > query.length) return -1;
+            return i + 4;
         }
 
         /** DNS over TCP/53 经 SOCKS5 出站。 */

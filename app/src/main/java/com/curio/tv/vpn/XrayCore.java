@@ -72,6 +72,17 @@ public final class XrayCore {
 
     public static boolean isRunning() { return running; }
 
+    /**
+     * 以「强制 TLS」的副本重试纯明文 VLESS。
+     * 少数面板导出的 vless:// 链接不写 security（按标准是明文），Xray 26 只允许私网地址
+     * 走无加密的 vless，公网 IP 直接拒启动；这里给一次 TLS 重试，不破坏真正的明文节点。
+     */
+    private static Node withTls(Node n) {
+        return new Node(n.id, n.name, n.region, n.host, n.port, n.uuid, n.pbk, n.sid, n.sni,
+                n.flow, n.label, n.gateway, n.proto, n.net, "tls", n.path, n.wsHost, n.method,
+                n.password, n.uri, n.custom);
+    }
+
     /** 核心进程还活着没 —— 被杀 / 崩掉时 running 会撒谎，以这个为准。 */
     public static boolean alive() {
         Process p = proc;
@@ -116,7 +127,18 @@ public final class XrayCore {
     }
 
     public static synchronized boolean start(Context ctx, Node node, boolean split) {
+        boolean ok = startOnce(ctx, node, split);
+        if (!ok && node != null && !node.isDirect() && "vless".equals(node.proto)
+                && "none".equals(node.sec)) {
+            Log.w(TAG, "vless without TLS refused (" + lastError + "), retrying with TLS");
+            ok = startOnce(ctx, withTls(node), split);
+        }
+        return ok;
+    }
+
+    private static synchronized boolean startOnce(Context ctx, Node node, boolean split) {
         stop();
+        lastError = "";
         File bin = binary(ctx);
         if (bin == null) {
             lastError = "未找到内置核心（设备架构不支持）";
@@ -139,30 +161,33 @@ public final class XrayCore {
             pb.directory(confDir);
             pb.redirectErrorStream(true);
             if (assetDir != null) pb.environment().put("XRAY_LOCATION_ASSET", assetDir);
-            proc = pb.start();
+            final Process p = pb.start();
+            proc = p;
 
-            Thread t = new Thread(() -> pump(proc), "curio-xray-log");
+            Thread t = new Thread(() -> pump(p), "curio-xray-log");
             t.setDaemon(true);
             t.start();
 
-            long deadline = System.currentTimeMillis() + 2500;
+            long deadline = System.currentTimeMillis() + 4000;
             while (System.currentTimeMillis() < deadline) {
-                if (!proc.isAlive()) {
+                if (!p.isAlive()) {
                     running = false;
+                    currentId = "";
                     if (lastError.isEmpty()) lastError = "核心启动后立即退出";
                     return false;
                 }
                 if (socksReady()) {
                     running = true;
                     currentId = node.id;
-                    lastError = "";
                     return true;
                 }
                 Thread.sleep(120);
             }
-            running = proc.isAlive();
-            currentId = node.id;
-            return running;
+            // 超时：进程还活着但本地入口没就绪，不能当成功 —— 否则后面的请求全部打空
+            running = false;
+            currentId = "";
+            if (lastError.isEmpty()) lastError = "核心启动超时（本地入口没就绪）";
+            return false;
         } catch (Exception e) {
             lastError = String.valueOf(e.getMessage());
             Log.e(TAG, "start failed: " + lastError);
@@ -186,9 +211,14 @@ public final class XrayCore {
     /**
      * 通过本地 SOCKS 实连一次目标，验证节点真的可用。
      *
-     * 只做 SOCKS 握手是不够的：握手成功只证明「本地核心接受了这条请求」，
-     * 上游节点是不是真能出站它管不了。所以这里再发一个最朴素的 HTTP 请求、
-     * 真读到字节才算通 —— 目标请用 80 端口，443 上发明文 HTTP 会一直等不到回包。
+     * 判定标准：SOCKS CONNECT 成功 <b>并且</b> 发出去的 HTTP 请求真读到至少一个字节。
+     * <p>
+     * 只做握手不算数 —— UUID 错、套餐到期、服务端限流时，Xray 仍会先回 0x00 再被对端断开，
+     * 表现是 read() 立刻返回 -1；节点没有出口时会一直不回包，表现是读超时。
+     * 旧实现把这两个结果都当成功，坏节点永远不会被降级，用户看到的就是「VPN 已连接但全站打不开」。
+     * <p>
+     * 每个目标只测一次；一个目标超时/被断开不代表节点坏（可能只是该目标被出口屏蔽），
+     * 由调用方换下一个目标重试，全部失败才判节点不可用。
      */
     public static boolean verify(String testHost, int testPort, int timeoutMs) {
         if (!running) return false;
@@ -200,23 +230,28 @@ public final class XrayCore {
                 lastError = "节点连不上 " + testHost + ":" + testPort;
                 return false;
             }
-            // 到这里 SOCKS CONNECT 已成功 —— Xray 只在「本地握手 + 上游节点拨号」
-            // 都成功后才回 0x00，所以这条出站链路就是通的。
-            // 下面的 HTTP 探针只做加分项：不少出口/地区对 80 端口直接丢包
-            // （GFW 也常这么干），读不到回包不能当成节点坏了，否则会误降级成
-            // 直连中继 —— 用户看到的就是「VPN 开着，墙外全打不开」。
             try {
-                s.setSoTimeout(Math.min(Math.max(timeoutMs, 1000), 2500));
+                s.setSoTimeout(timeoutMs);
                 java.io.OutputStream o = s.getOutputStream();
                 o.write(("GET / HTTP/1.0\r\nHost: " + testHost
                         + "\r\nUser-Agent: CurioTV\r\nConnection: close\r\n\r\n")
                         .getBytes("UTF-8"));
                 o.flush();
-                s.getInputStream().read();
-            } catch (Exception ignored) {
-                // 链路已建立，视为可用
+                int r = s.getInputStream().read();
+                if (r < 0) {
+                    lastError = "节点断开连接 " + testHost + ":" + testPort;
+                    return false;
+                }
+                return true;
+            } catch (java.net.SocketTimeoutException te) {
+                lastError = "节点没有回包 " + testHost + ":" + testPort;
+                return false;
+            } catch (Exception e) {
+                String m = e.getMessage();
+                lastError = "节点读失败 " + testHost + ":" + testPort + "："
+                        + (m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
+                return false;
             }
-            return true;
         } catch (Exception e) {
             String m = e.getMessage();
             lastError = "节点不通：" + (m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
@@ -239,15 +274,15 @@ public final class XrayCore {
         }
         // 端口还没放干净就等一会儿，否则重启核心会 bind: address already in use
         long deadline = System.currentTimeMillis() + 3000;
-        while (System.currentTimeMillis() < deadline && portBusy()) {
+        while (System.currentTimeMillis() < deadline && (portBusy(SOCKS_PORT) || portBusy(HTTP_PORT))) {
             try { Thread.sleep(100); } catch (InterruptedException e) { break; }
         }
     }
 
-    private static boolean portBusy() {
+    private static boolean portBusy(int port) {
         try {
             java.net.ServerSocket ss = new java.net.ServerSocket();
-            ss.bind(new java.net.InetSocketAddress("127.0.0.1", SOCKS_PORT));
+            ss.bind(new java.net.InetSocketAddress("127.0.0.1", port));
             ss.close();
             return false;
         } catch (Exception e) {

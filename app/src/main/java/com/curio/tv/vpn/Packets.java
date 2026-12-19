@@ -167,6 +167,23 @@ public final class Packets {
         }
     }
 
+    /** DNS 查询里的 QTYPE（1=A，28=AAAA，5=CNAME…）；报文不完整返回 0。 */
+    public static int dnsType(byte[] dns, int off) {
+        try {
+            int qi = off + 12;
+            int guard = 0;
+            while (guard++ < 64) {
+                int len = dns[qi] & 0xff;
+                if (len == 0) { qi += 1; break; }
+                if ((len & 0xc0) != 0) { qi += 2; break; }
+                qi += len + 1;
+            }
+            return ((dns[qi] & 0xff) << 8) | (dns[qi + 1] & 0xff);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     public static String toAddr(InetAddress a) {
         if (a instanceof Inet4Address) return a.getHostAddress();
         return a.getHostAddress();
