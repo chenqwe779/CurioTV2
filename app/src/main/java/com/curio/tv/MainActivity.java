@@ -981,10 +981,17 @@ public class MainActivity extends AppCompatActivity {
         menuTheme.setText("主题：" + (prefs.darkTheme() ? "深色" : "浅色"));
         menuNight.setText("夜间护眼：" + (prefs.nightShift() ? "开" : "关"));
         menuBright.setText("亮度：" + prefs.brightness() + "%");
-        vpnState.setText(CurioVpnService.isRunning()
-                ? "已连接 · " + CurioVpnService.nodeName()
-                : "未连接 · 点下方按钮建立隧道");
+        if (CurioVpnService.isRunning() && CurioVpnService.fellBack()) {
+            vpnState.setText("节点没连上，已切到本机直连 —— 国外站点仍可能打不开");
+        } else if (CurioVpnService.isRunning()) {
+            vpnState.setText("已连接 · " + CurioVpnService.nodeName());
+        } else {
+            vpnState.setText("未连接 · 点下方按钮建立隧道");
+        }
         vpnToggle.setText(CurioVpnService.isRunning() ? "断开" : "连接");
+        vpnToggle.setTextColor(getResources().getColor(
+                CurioVpnService.isRunning() && CurioVpnService.fellBack()
+                        ? R.color.warn : R.color.text));
         vpnSplit.setText("国内直连分流：" + (prefs.splitTunnel() ? "开" : "关"));
         boolean updNew = updInfo != null && updInfo.isNewerThan(curVersionCode());
         menuUpdate.setText(updNew ? "有新版本 " + updInfo.versionName : "检查更新");
@@ -1006,7 +1013,9 @@ public class MainActivity extends AppCompatActivity {
      */
     private void applyProxy() {
         try {
-            boolean on = CurioVpnService.isRunning();
+            // 光看 isRunning 不够：核心进程被系统杀掉后隧道还在，10809 却已经没人听，
+            // 这时把 WebView 指过去就是「VPN 一开，什么网站都打不开」。
+            boolean on = CurioVpnService.isRunning() && XrayCore.alive();
             if (on == proxyApplied) return;
             proxyApplied = on;
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return;
@@ -1920,10 +1929,28 @@ public class MainActivity extends AppCompatActivity {
         i.putExtra("node", nodeId);
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
         else startService(i);
+        showToast("正在自检节点…");
+        // 自检要连外网，十几秒才出结果 —— 只 updateTiles 一次的话面板会一直停在
+        // 「未连接」，等用户再点一下才发现连上了（或者降级了）。这里轮询到有结果为止。
+        watchVpnStart(0);
+    }
+
+    private void watchVpnStart(int tick) {
         ui.postDelayed(() -> {
             updateTiles();
-            showToast("隧道已启动：" + CurioVpnService.nodeName());
-        }, 900);
+            boolean settled = CurioVpnService.isRunning() || !CurioVpnService.isConnecting();
+            if (settled || tick >= 20) {
+                if (CurioVpnService.isRunning()) {
+                    showToast(CurioVpnService.fellBack()
+                            ? "节点没连上，已切到本机直连"
+                            : "隧道已启动：" + CurioVpnService.nodeName());
+                } else {
+                    showToast("没能建立隧道");
+                }
+                return;
+            }
+            watchVpnStart(tick + 1);
+        }, 1500);
     }
 
     private void stopVpn() {

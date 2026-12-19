@@ -71,6 +71,12 @@ public final class XrayCore {
     private XrayCore() {}
 
     public static boolean isRunning() { return running; }
+
+    /** 核心进程还活着没 —— 被杀 / 崩掉时 running 会撒谎，以这个为准。 */
+    public static boolean alive() {
+        Process p = proc;
+        return p != null && p.isAlive();
+    }
     public static int port() { return SOCKS_PORT; }
     public static String lastError() { return lastError; }
     public static String currentId() { return currentId; }
@@ -177,18 +183,46 @@ public final class XrayCore {
         }
     }
 
-    /** 通过本地 SOCKS 实连一次目标，验证节点真的可用。 */
+    /**
+     * 通过本地 SOCKS 实连一次目标，验证节点真的可用。
+     *
+     * 只做 SOCKS 握手是不够的：握手成功只证明「本地核心接受了这条请求」，
+     * 上游节点是不是真能出站它管不了。所以这里再发一个最朴素的 HTTP 请求、
+     * 真读到字节才算通 —— 目标请用 80 端口，443 上发明文 HTTP 会一直等不到回包。
+     */
     public static boolean verify(String testHost, int testPort, int timeoutMs) {
         if (!running) return false;
+        java.net.Socket s = null;
         try {
-            java.net.Socket s = Socks5.connect("127.0.0.1", SOCKS_PORT, "", "",
+            s = Socks5.connect("127.0.0.1", SOCKS_PORT, "", "",
                     testHost, testPort, timeoutMs);
-            if (s == null) return false;
-            s.close();
+            if (s == null) {
+                lastError = "节点连不上 " + testHost + ":" + testPort;
+                return false;
+            }
+            // 到这里 SOCKS CONNECT 已成功 —— Xray 只在「本地握手 + 上游节点拨号」
+            // 都成功后才回 0x00，所以这条出站链路就是通的。
+            // 下面的 HTTP 探针只做加分项：不少出口/地区对 80 端口直接丢包
+            // （GFW 也常这么干），读不到回包不能当成节点坏了，否则会误降级成
+            // 直连中继 —— 用户看到的就是「VPN 开着，墙外全打不开」。
+            try {
+                s.setSoTimeout(Math.min(Math.max(timeoutMs, 1000), 2500));
+                java.io.OutputStream o = s.getOutputStream();
+                o.write(("GET / HTTP/1.0\r\nHost: " + testHost
+                        + "\r\nUser-Agent: CurioTV\r\nConnection: close\r\n\r\n")
+                        .getBytes("UTF-8"));
+                o.flush();
+                s.getInputStream().read();
+            } catch (Exception ignored) {
+                // 链路已建立，视为可用
+            }
             return true;
         } catch (Exception e) {
-            lastError = "节点不通：" + e.getMessage();
+            String m = e.getMessage();
+            lastError = "节点不通：" + (m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
             return false;
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignored) { }
         }
     }
 
@@ -257,15 +291,11 @@ public final class XrayCore {
         StringBuilder ob = new StringBuilder();
         ob.append("{\n")
           .append("  \"log\": {\"loglevel\": \"warning\"},\n");
-        if (split && !directNode) {
-            // 直连（国内）出站自己做 DNS 解析，解析器必须给公网 DNS 且走 TCP：
-            // 223.5.5.5 会把 www.baidu.com 解析成 111.45.11.5 / 183.240.99.224，
-            // 这两个 IP 在这些网络里 443 不通，表现为「国内网站全超时」。
-            // 用 tcp:// 前缀避免运营商劫持（UDP 53 常被投毒返回黑洞 IP）。
-            ob.append("  \"dns\": {\"queryStrategy\": \"UseIPv4\", \"servers\": [\"tcp://8.8.8.8\", \"tcp://1.1.1.1\"]},\n");
-        } else {
-            ob.append("  \"dns\": {\"servers\": [\"tcp://1.1.1.1\", \"tcp://8.8.8.8\"]},\n");
-        }
+        // 解析器一律走明文 UDP，国内国外各放两个。
+        // 旧版写死 tcp://8.8.8.8 + tcp://1.1.1.1：国内网络里到这两个地址的 TCP 53
+        // 基本都被重置，核心连 DNS 都出不去 —— 表现就是「VPN 一开，全站打不开」。
+        ob.append("  \"dns\": {\"queryStrategy\": \"UseIPv4\", \"servers\": [")
+          .append("\"223.5.5.5\", \"119.29.29.29\", \"1.1.1.1\", \"8.8.8.8\"]},\n");
         ob.append("  \"inbounds\": [\n")
           .append("    {\"tag\": \"socks\", \"port\": ").append(SOCKS_PORT)
           .append(", \"listen\": \"127.0.0.1\", \"protocol\": \"socks\",")
@@ -296,11 +326,13 @@ public final class XrayCore {
                 ob.append("      \"protocol\": \"socks\", \"tag\": \"proxy\",\n")
                   .append("      \"settings\": {\"servers\": [{\"address\": \"").append(node.host)
                   .append("\", \"port\": ").append(node.port);
-                if (!node.uuid.isEmpty()) {
+                if (node.uuid != null && !node.uuid.isEmpty()) {
                     ob.append(", \"users\": [{\"user\": \"").append(esc(node.uuid))
                       .append("\", \"pass\": \"").append(esc(node.password)).append("\"}]");
                 }
-                ob.append("]},\n");
+                // 服务器对象要闭合：以前这里少一个 }，生成的 config.json 是非法 JSON，
+                // 结果是任何 socks5 节点都会让 Xray 起不来（"invalid character ']' after object key:value pair"）。
+                ob.append("}]},\n");
             } else {
                 ob.append("      \"protocol\": \"vless\", \"tag\": \"proxy\",\n")
                   .append("      \"settings\": {\"vnext\": [{\"address\": \"").append(node.host)

@@ -2,15 +2,15 @@ apply plugin: 'com.android.application'
 
 android {
     namespace 'com.curio.tv'
-    compileSdk 35
-    buildToolsVersion "35.0.0"
+    compileSdk 34
+    buildToolsVersion "34.0.0"
 
     defaultConfig {
         applicationId "com.curio.tv"
         minSdk 21
         targetSdk 34
-        versionCode 5
-        versionName "1.4"
+        versionCode 6
+        versionName "1.4.1"
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
     }
 

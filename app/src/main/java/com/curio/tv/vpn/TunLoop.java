@@ -187,12 +187,7 @@ final class TunLoop implements Runnable {
             }
             final int rSrcIp = dstIp, rSrcPort = dstPort, rDstIp = srcIp, rDstPort = srcPort;
             new Thread(() -> {
-                byte[] up;
-                if (direct) {
-                    up = DnsCache.directUdp(payload, Packets.ipStr(dstIp), dstPort);
-                } else {
-                    up = DnsCache.forwardOverTcp(payload, proxyHost, proxyPort, user, pass);
-                }
+                byte[] up = resolve(payload, Packets.ipStr(dstIp), dstPort);
                 if (up == null) return;
                 int ip = DnsCache.firstA(up);
                 if (ip != 0 && !qname.isEmpty()) dns.put(qname, ip, 300);
@@ -213,6 +208,31 @@ final class TunLoop implements Runnable {
             u.open();
         }
         u.send(payload);
+    }
+
+    /**
+     * 解析一路 DNS 查询，按可靠性依次兜底。
+     *
+     * 旧逻辑在隧道模式下只走「经 SOCKS 到 1.1.1.1:53 的 TCP」，那条路在国内网络里
+     * 基本是被重置的 —— 一次解析失败，整条链路上的域名就全废了，
+     * 用户看到的就是「VPN 一开，网站全打不开」。
+     * 现在：隧道优先（不泄露），失败依次退到本地直连 UDP 的国内公共 DNS。
+     */
+    private byte[] resolve(byte[] payload, String dstIp, int dstPort) {
+        if (!direct) {
+            byte[] up = DnsCache.forwardOverTcp(payload, proxyHost, proxyPort, user, pass);
+            if (up != null) return up;
+            Log.w(TAG, "dns via tunnel failed, falling back to local resolvers");
+        }
+        byte[] up = DnsCache.directUdp(payload, dstIp, dstPort);
+        if (up != null) return up;
+        String[] fallback = {"223.5.5.5", "119.29.29.29", "1.1.1.1"};
+        for (String srv : fallback) {
+            if (srv.equals(dstIp)) continue;
+            up = DnsCache.directUdp(payload, srv, DNS_PORT);
+            if (up != null) return up;
+        }
+        return null;
     }
 
     // ---------------- 写回 tun ----------------
