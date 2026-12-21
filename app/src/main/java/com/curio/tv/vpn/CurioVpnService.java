@@ -42,6 +42,12 @@ public class CurioVpnService extends VpnService {
     private static volatile boolean sFellBack = false;
     /** 隧道（tun）已建立并开始转发。 */
     private static volatile boolean sTunnelUp = false;
+    /**
+     * 当前隧道是否为本机直连中继（没走代理节点，或节点不通已降级）。
+     * 这种模式下流量本来就是本机直接出站，不能再把 WebView 塞给 Xray 的本地 HTTP 代理：
+     * Go 核心在 Android 上的系统解析器只会去问 [::1]:53，电视实测任何域名都解析失败。
+     */
+    private static volatile boolean sRelay = false;
 
     /**
      * 连接代号。每次「连接 / 断开」都 +1；后台建隧道线程在每个阻塞步骤之后核对它，
@@ -59,6 +65,7 @@ public class CurioVpnService extends VpnService {
     /** 隧道是否真的建起来了。不能靠状态文案判断 —— 降级时文案不以「已连接」开头。 */
     public static boolean isRunning() { return sTunnelUp; }
     public static boolean fellBack() { return sFellBack; }
+    public static boolean isRelay() { return sRelay; }
     /** 还在自检 / 建隧道的过程中。 */
     public static boolean isConnecting() { return "正在连接".equals(sStateText); }
 
@@ -158,8 +165,18 @@ public class CurioVpnService extends VpnService {
         b.setSession("Curio TV");
         b.addAddress("10.111.0.2", 32);
         b.addRoute("0.0.0.0", 0);
-        b.addDnsServer("1.1.1.1");
-        b.addDnsServer("8.8.8.8");
+        boolean relay = node.isDirect() || !XrayCore.isRunning();
+        sRelay = relay;
+        if (relay) {
+            // 直连中继：系统 DNS 走的是宿主的网络，填 1.1.1.1 / 8.8.8.8 在墙内经常不通，
+            // 表现就是「连上了但什么域名都解析不出来」。
+            b.addDnsServer("223.5.5.5");
+            b.addDnsServer("119.29.29.29");
+        } else {
+            // 隧道模式：TunLoop 会把 53 端口的查询经节点转给 1.1.1.1，这里给国内两个兜底。
+            b.addDnsServer("223.5.5.5");
+            b.addDnsServer("119.29.29.29");
+        }
         b.setMtu(1500);
         // 让本应用自己的出站连接绕过隧道，否则 Xray 的出站会绕回自己
         try { b.addDisallowedApplication(getPackageName()); } catch (Exception ignored) { }
@@ -278,6 +295,7 @@ public class CurioVpnService extends VpnService {
         synchronized (STATE_LOCK) {
             started = false;
             sTunnelUp = false;
+            sRelay = false;
         }
         if (loop != null) { loop.stop(); loop = null; }
         if (loopThread != null) { loopThread.interrupt(); loopThread = null; }

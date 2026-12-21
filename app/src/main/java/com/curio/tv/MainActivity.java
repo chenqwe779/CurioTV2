@@ -1015,7 +1015,11 @@ public class MainActivity extends AppCompatActivity {
         try {
             // 光看 isRunning 不够：核心进程被系统杀掉后隧道还在，10809 却已经没人听，
             // 这时把 WebView 指过去就是「VPN 一开，什么网站都打不开」。
-            boolean on = CurioVpnService.isRunning() && XrayCore.alive();
+            // 本机中继（含节点不通后的降级）不经过 Xray 出站：继续保持代理覆盖会把
+            // 浏览器送进一个解析不了任何域名的本地 HTTP 代理，表现就是全站超时/重置。
+            // 这种模式清掉覆盖，让 WebView 走系统网络栈（与没开 VPN 时一样直连）。
+            boolean on = CurioVpnService.isRunning() && XrayCore.alive()
+                    && !CurioVpnService.isRelay();
             if (on == proxyApplied) return;
             proxyApplied = on;
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return;

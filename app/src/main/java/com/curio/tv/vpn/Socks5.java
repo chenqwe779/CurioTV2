@@ -47,9 +47,21 @@ public final class Socks5 {
             throw new IOException("socks: no acceptable method");
         }
 
-        byte[] host = dstHost.getBytes("UTF-8");
-        out.write(new byte[]{0x05, 0x01, 0x00, 0x03, (byte) host.length});
-        out.write(host);
+        out.write(new byte[]{0x05, 0x01, 0x00});
+        // 目标本来是 IPv4 字面量就直接用 ATYP=IPv4 发（4 字节）。
+        // 旧代码一律当域名（ATYP=3）发：Xray 的 routing.domainStrategy=AsIs 时
+        // 拿不到 IP，geoip:cn / geoip:private 这些按 IP 匹配的分流规则对 tun 流量全失效。
+        byte[] v4 = parseIpv4(dstHost);
+        if (v4 != null) {
+            out.write(0x01);
+            out.write(v4);
+        } else {
+            byte[] host = dstHost.getBytes("UTF-8");
+            if (host.length > 255) throw new IOException("socks: host too long");
+            out.write(0x03);
+            out.write(host.length);
+            out.write(host);
+        }
         out.write((dstPort >> 8) & 0xff);
         out.write(dstPort & 0xff);
         out.flush();
@@ -67,6 +79,31 @@ public final class Socks5 {
         }
         s.setSoTimeout(0);
         return s;
+    }
+
+    /** 严格解析点分十进制 IPv4；不是合法的四段 0-255 就返回 null（不触发 DNS）。 */
+    private static byte[] parseIpv4(String s) {
+        if (s == null) return null;
+        int n = s.length();
+        if (n < 7 || n > 15) return null;
+        byte[] out = new byte[4];
+        int part = 0, val = 0, digits = 0;
+        for (int i = 0; i <= n; i++) {
+            char c = i < n ? s.charAt(i) : '.';
+            if (c >= '0' && c <= '9') {
+                val = val * 10 + (c - '0');
+                digits++;
+                if (digits > 3 || val > 255) return null;
+            } else if (c == '.') {
+                if (digits == 0 || part > 3) return null;
+                out[part++] = (byte) val;
+                val = 0;
+                digits = 0;
+            } else {
+                return null;
+            }
+        }
+        return part == 4 ? out : null;
     }
 
     private static byte[] readN(InputStream in, int n) throws IOException {

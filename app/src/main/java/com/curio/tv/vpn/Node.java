@@ -465,7 +465,7 @@ public final class Node {
         HttpURLConnection c = null;
         try {
             URL u = new URL(url);
-            if (XrayCore.isRunning()) {
+            if (XrayCore.isRunning() && XrayCore.alive()) {
                 try {
                     Proxy proxy = new Proxy(Proxy.Type.HTTP,
                             new InetSocketAddress("127.0.0.1", XrayCore.HTTP_PORT));

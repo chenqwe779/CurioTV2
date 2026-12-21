@@ -179,7 +179,7 @@ public final class Updater {
 
     private static HttpURLConnection openConn(String url, boolean forceDirect) throws Exception {
         java.net.URL u = new java.net.URL(url);
-        if (!forceDirect && com.curio.tv.vpn.XrayCore.isRunning()) {
+        if (!forceDirect && com.curio.tv.vpn.XrayCore.isRunning() && com.curio.tv.vpn.XrayCore.alive()) {
             try {
                 java.net.Proxy p = new java.net.Proxy(java.net.Proxy.Type.HTTP,
                         new java.net.InetSocketAddress("127.0.0.1", com.curio.tv.vpn.XrayCore.HTTP_PORT));

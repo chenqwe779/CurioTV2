@@ -83,6 +83,53 @@ public final class XrayCore {
                 n.password, n.uri, n.custom);
     }
 
+    /**
+     * 节点地址是域名时，先用 Android 系统解析器解析成 IP 再写进配置。
+     * <p>
+     * 内置的 Go 核心在 Android 上不读 /etc/resolv.conf，系统解析器只会去问 [::1]:53，
+     * 必然 connection refused —— 电视实测：freedom 出站解析域名失败，节点自己的域名地址
+     * 也一样解析不了。App 进程被排除在 VPN 之外，这里的系统解析走底层 WiFi，
+     * 与浏览器拿到的是同一组结果。TLS 的 SNI / ws 的 Host 仍用原来的域名（sni 为空时补成原域名）。
+     */
+    private static Node withResolvedHost(Node n) {
+        if (n == null || n.isDirect() || n.host == null) return n;
+        String h = n.host.trim();
+        if (h.isEmpty() || isIpLiteral(h)) return n;
+        try {
+            java.net.InetAddress[] all = java.net.InetAddress.getAllByName(h);
+            String v4 = null, v6 = null;
+            for (java.net.InetAddress a : all) {
+                if (a == null) continue;
+                byte[] raw = a.getAddress();
+                if (raw == null) continue;
+                if (raw.length == 4 && v4 == null) v4 = a.getHostAddress();
+                else if (raw.length == 16 && v6 == null) v6 = a.getHostAddress();
+            }
+            String ip = v4 != null ? v4 : v6;
+            if (ip == null) return n;
+            String sni = (n.sni == null || n.sni.isEmpty()) ? h : n.sni;
+            Log.i(TAG, "resolved node host " + h + " -> " + ip);
+            return new Node(n.id, n.name, n.region, ip, n.port, n.uuid, n.pbk, n.sid, sni,
+                    n.flow, n.label, n.gateway, n.proto, n.net, n.sec, n.path, n.wsHost, n.method,
+                    n.password, n.uri, n.custom);
+        } catch (Exception e) {
+            Log.w(TAG, "resolve node host failed " + h + ": " + e.getMessage());
+            return n;
+        }
+    }
+
+    private static boolean isIpLiteral(String h) {
+        if (h.indexOf(':') >= 0) return true;
+        String[] p = h.split("\\.", -1);
+        if (p.length != 4) return false;
+        for (String x : p) {
+            if (x.isEmpty() || x.length() > 3) return false;
+            for (int i = 0; i < x.length(); i++) if (!Character.isDigit(x.charAt(i))) return false;
+            if (Integer.parseInt(x) > 255) return false;
+        }
+        return true;
+    }
+
     /** 核心进程还活着没 —— 被杀 / 崩掉时 running 会撒谎，以这个为准。 */
     public static boolean alive() {
         Process p = proc;
@@ -150,7 +197,8 @@ public final class XrayCore {
             if (!confDir.exists()) confDir.mkdirs();
             ensureAssets(ctx);
             File conf = new File(confDir, "config.json");
-            writeConfig(conf, node, split, assetDir);
+            Node cfgNode = withResolvedHost(node);
+            writeConfig(conf, cfgNode, split, assetDir);
 
             String abi = android.os.Build.SUPPORTED_ABIS.length > 0
                     ? android.os.Build.SUPPORTED_ABIS[0] : "?";
@@ -187,11 +235,15 @@ public final class XrayCore {
             running = false;
             currentId = "";
             if (lastError.isEmpty()) lastError = "核心启动超时（本地入口没就绪）";
+            // 残留进程还占着 10808/10809：不清理的话热切节点时下一次 bind 直接失败，
+            // 而且 alive() 仍为 true，applyProxy 会把 WebView 指向一个不可用的本地代理。
+            stop();
             return false;
         } catch (Exception e) {
             lastError = String.valueOf(e.getMessage());
             Log.e(TAG, "start failed: " + lastError);
             running = false;
+            stop();
             return false;
         }
     }
@@ -342,24 +394,29 @@ public final class XrayCore {
           .append("  \"outbounds\": [\n");
 
         if (directNode) {
-            ob.append("    {\"protocol\": \"freedom\", \"tag\": \"proxy\"}\n");
+            // 本机中继也是 freedom 出站：必须显式 UseIP 走上面的内部 DNS。
+            // 默认 AsIs 会把域名交给 Go 的系统解析器，在 Android 上它去问 [::1]:53
+            // （connection refused），任何域名都解析失败 —— 电视上实测就是
+            // 一开「本机中继」，浏览器所有网站 ERR_CONNECTION_RESET / 一直白屏。
+            ob.append("    {\"protocol\": \"freedom\", \"tag\": \"proxy\", ")
+              .append("\"settings\": {\"domainStrategy\": \"UseIP\"}}\n");
         } else {
             ob.append("    {\n");
             String proto = node.proto == null ? "vless" : node.proto;
             if ("trojan".equals(proto)) {
                 ob.append("      \"protocol\": \"trojan\", \"tag\": \"proxy\",\n")
-                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(node.host)
+                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(esc(node.host))
                   .append("\", \"port\": ").append(node.port)
                   .append(", \"password\": \"").append(esc(node.password)).append("\"}]},\n");
             } else if ("ss".equals(proto)) {
                 ob.append("      \"protocol\": \"shadowsocks\", \"tag\": \"proxy\",\n")
-                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(node.host)
+                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(esc(node.host))
                   .append("\", \"port\": ").append(node.port)
-                  .append(", \"method\": \"").append(node.method)
+                  .append(", \"method\": \"").append(esc(node.method))
                   .append("\", \"password\": \"").append(esc(node.password)).append("\"}]},\n");
             } else if ("socks".equals(proto)) {
                 ob.append("      \"protocol\": \"socks\", \"tag\": \"proxy\",\n")
-                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(node.host)
+                  .append("      \"settings\": {\"servers\": [{\"address\": \"").append(esc(node.host))
                   .append("\", \"port\": ").append(node.port);
                 if (node.uuid != null && !node.uuid.isEmpty()) {
                     ob.append(", \"users\": [{\"user\": \"").append(esc(node.uuid))
@@ -370,10 +427,10 @@ public final class XrayCore {
                 ob.append("}]},\n");
             } else {
                 ob.append("      \"protocol\": \"vless\", \"tag\": \"proxy\",\n")
-                  .append("      \"settings\": {\"vnext\": [{\"address\": \"").append(node.host)
+                  .append("      \"settings\": {\"vnext\": [{\"address\": \"").append(esc(node.host))
                   .append("\", \"port\": ").append(node.port)
-                  .append(", \"users\": [{\"id\": \"").append(node.uuid)
-                  .append("\", \"encryption\": \"none\", \"flow\": \"").append(node.flow)
+                  .append(", \"users\": [{\"id\": \"").append(esc(node.uuid))
+                  .append("\", \"encryption\": \"none\", \"flow\": \"").append(esc(node.flow))
                   .append("\"}]}]},\n");
             }
             ob.append("      \"streamSettings\": ").append(stream(node)).append("\n")
@@ -419,10 +476,30 @@ public final class XrayCore {
         return ob.toString();
     }
 
-    /** JSON 字符串里把反斜杠和双引号转义掉（密码里出现这两种字符是常事）。 */
+    /**
+     * JSON 字符串转义：反斜杠、双引号，以及换行/回车/制表等控制字符。
+     * 旧实现只处理了 \ 和 "，节点 URI 里只要夹一个换行或控制符，整份 config.json
+     * 就不合法、核心静悄悄起不来。所有从节点来的字符串进 JSON 前都要过这里。
+     */
     private static String esc(String s) {
         if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+        StringBuilder b = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\': b.append("\\\\"); break;
+                case '"': b.append("\\\""); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                case '\b': b.append("\\b"); break;
+                case '\f': b.append("\\f"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.toString();
     }
 
     /**
@@ -434,32 +511,32 @@ public final class XrayCore {
         String sec = node.sec == null || node.sec.isEmpty() ? "none" : node.sec;
         StringBuilder s = new StringBuilder();
         s.append("{\n")
-         .append("        \"network\": \"").append(net).append("\",\n")
-         .append("        \"security\": \"").append(sec).append("\"");
+         .append("        \"network\": \"").append(esc(net)).append("\",\n")
+         .append("        \"security\": \"").append(esc(sec)).append("\"");
 
         String sni = node.sni == null || node.sni.isEmpty()
                 ? (node.wsHost == null ? "" : node.wsHost) : node.sni;
 
         if ("reality".equals(sec)) {
-            s.append(",\n        \"realitySettings\": {\"serverName\": \"").append(sni)
-             .append("\", \"publicKey\": \"").append(node.pbk)
-             .append("\", \"shortId\": \"").append(node.sid)
+            s.append(",\n        \"realitySettings\": {\"serverName\": \"").append(esc(sni))
+             .append("\", \"publicKey\": \"").append(esc(node.pbk))
+             .append("\", \"shortId\": \"").append(esc(node.sid))
              .append("\", \"fingerprint\": \"chrome\", \"spx\": \"/\"}");
         } else if ("tls".equals(sec)) {
-            s.append(",\n        \"tlsSettings\": {\"serverName\": \"").append(sni)
+            s.append(",\n        \"tlsSettings\": {\"serverName\": \"").append(esc(sni))
              .append("\", \"fingerprint\": \"chrome\", \"allowInsecure\": false}");
         }
 
         if ("ws".equals(net)) {
             String p = node.path == null || node.path.isEmpty() ? "/" : node.path;
-            s.append(",\n        \"wsSettings\": {\"path\": \"").append(p).append("\"");
+            s.append(",\n        \"wsSettings\": {\"path\": \"").append(esc(p)).append("\"");
             if (node.wsHost != null && !node.wsHost.isEmpty()) {
-                s.append(", \"headers\": {\"Host\": \"").append(node.wsHost).append("\"}");
+                s.append(", \"headers\": {\"Host\": \"").append(esc(node.wsHost)).append("\"}");
             }
             s.append("}");
         } else if ("grpc".equals(net)) {
             String p = node.path == null || node.path.isEmpty() ? "gun" : node.path;
-            s.append(",\n        \"grpcSettings\": {\"serviceName\": \"").append(p).append("\"}");
+            s.append(",\n        \"grpcSettings\": {\"serviceName\": \"").append(esc(p)).append("\"}");
         }
         s.append("\n      }");
         return s.toString();
