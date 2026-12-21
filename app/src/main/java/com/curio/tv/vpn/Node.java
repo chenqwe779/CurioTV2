@@ -465,7 +465,9 @@ public final class Node {
         HttpURLConnection c = null;
         try {
             URL u = new URL(url);
-            if (XrayCore.isRunning() && XrayCore.alive()) {
+            // 只有流量真的经代理节点出站时才走本地 HTTP 入口；本机中继（含节点不通
+            // 降级）下 Xray 的 freedom 出站解析不了域名，订阅拉取必须直连系统网络栈。
+            if (XrayCore.isRunning() && XrayCore.alive() && !CurioVpnService.isRelay()) {
                 try {
                     Proxy proxy = new Proxy(Proxy.Type.HTTP,
                             new InetSocketAddress("127.0.0.1", XrayCore.HTTP_PORT));
