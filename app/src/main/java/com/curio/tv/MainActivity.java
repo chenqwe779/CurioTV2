@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.VpnService;
@@ -57,6 +58,7 @@ import com.curio.tv.vpn.XrayCore;
 import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Curio TV 主界面。
@@ -88,6 +90,15 @@ public class MainActivity extends AppCompatActivity {
     private static final String UA_TV =
             "Mozilla/5.0 (Linux; Android 12; SmartTV; BRAVIA 4K GB ATV3) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 CurioTV/1.0";
+    /**
+     * iCloud 的启动脚本（cw-bootstrap）会检查 MathMLElement —— Chromium 109 才有的接口：
+     *  UA 里带 "Chrome/" 而 window.MathMLElement 不存在时，直接跳「Your browser is not supported」。
+     * 电视上的 WebView 内核往往偏老，所以 Apple 域名强制走桌面形态；内核 < 109 时改报 Safari
+     * （这条检查只管 Chrome 字样，Safari 不触发；实测 WebView 91 上 icloud.com 与登录框都能正常渲染）。
+     */
+    private static final String UA_SAFARI =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                    + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
     private static final int REQ_VPN = 77;
     private static final int REQ_VOICE = 78;
@@ -134,6 +145,7 @@ public class MainActivity extends AppCompatActivity {
     // ---------- 状态 ----------
     private boolean pageVisible = false;     // false = 首页
     private boolean proxyApplied = false;     // WebView 代理是否已指向内置核心
+    private int webMajor = -1;                // 系统 WebView 内核的 Chromium 主版本（懒探测）
     private boolean cursorOn = true;
     private boolean keyboardOpen = false;
     private boolean userMoved = false;       // 用户已经按过键，才允许弹键盘
@@ -530,6 +542,7 @@ public class MainActivity extends AppCompatActivity {
         tabs.add(t);
         switchTab(tabs.size() - 1);
         if (url != null && !url.isEmpty()) {
+            applyUaForUrl(web, url);
             web.loadUrl(url);
             setHomeVisible(false);
         }
@@ -682,6 +695,8 @@ public class MainActivity extends AppCompatActivity {
         v.setFocusable(true);
         v.setFocusableInTouchMode(false);
         CookieManager.getInstance().setAcceptCookie(true);
+        // Apple 登录是 icloud.com 里嵌 idmsa.apple.com 的 iframe，会话 cookie 属于第三方，必须放行。
+        CookieManager.getInstance().setAcceptThirdPartyCookies(v, true);
 
         v.setWebViewClient(new WebViewClient() {
             @Override
@@ -691,6 +706,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) {
+                applyUaForUrl(w, r.getUrl().toString());
                 return routeInApp(r.getUrl().toString());
             }
 
@@ -701,6 +717,11 @@ public class MainActivity extends AppCompatActivity {
                             new ByteArrayInputStream(new byte[0]));
                 }
                 return null;
+            }
+
+            @Override
+            public void onPageStarted(WebView w, String url, Bitmap favicon) {
+                applyUaForUrl(w, url);
             }
 
             @Override
@@ -851,6 +872,58 @@ public class MainActivity extends AppCompatActivity {
             case Prefs.UA_TV:      return UA_TV;
             default:               return UA_MOBILE;
         }
+    }
+
+    /** 系统 WebView 内核的 Chromium 主版本号。读的是系统默认 UA，不受我们 setUserAgentString 影响。 */
+    private int webviewMajor() {
+        if (webMajor < 0) {
+            int m = 0;
+            try {
+                String ua = WebSettings.getDefaultUserAgent(this);
+                int i = ua.indexOf("Chrome/");
+                if (i >= 0) {
+                    int j = i + 7, k = j;
+                    while (k < ua.length() && Character.isDigit(ua.charAt(k))) k++;
+                    if (k > j) m = Integer.parseInt(ua.substring(j, k));
+                }
+            } catch (Exception ignored) { }
+            webMajor = m;
+        }
+        return webMajor;
+    }
+
+    /** 是否为 iCloud / Apple 账户相关域名（登录 iframe 在 idmsa.apple.com / appleid.apple.com）。 */
+    private static boolean isAppleWeb(String url) {
+        if (url == null) return false;
+        try {
+            String h = Uri.parse(url).getHost();
+            if (h == null) return false;
+            h = h.toLowerCase(Locale.US);
+            return h.equals("icloud.com") || h.endsWith(".icloud.com")
+                    || h.equals("icloud.com.cn") || h.endsWith(".icloud.com.cn")
+                    || h.equals("apple.com") || h.endsWith(".apple.com")
+                    || h.equals("apple.com.cn") || h.endsWith(".apple.com.cn");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 该地址应使用的 UA：Apple 站点强制桌面形态（内核老则 Safari，新则桌面 Chrome），其余按用户选的模式。 */
+    private String uaForUrl(String url) {
+        if (isAppleWeb(url)) {
+            return webviewMajor() >= 109 ? UA_DESKTOP : UA_SAFARI;
+        }
+        return uaString();
+    }
+
+    private void applyUaForUrl(WebView v, String url) {
+        if (v == null) return;
+        try {
+            String want = uaForUrl(url);
+            if (!want.equals(v.getSettings().getUserAgentString())) {
+                v.getSettings().setUserAgentString(want);
+            }
+        } catch (Exception ignored) { }
     }
 
     private boolean routeInApp(String url) {
@@ -1109,6 +1182,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void loadUrl(String url) {
         setHomeVisible(false);
+        applyUaForUrl(web, url);
         web.loadUrl(url);
         addr.setText(url);
         showBar();
@@ -1319,9 +1393,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyUA() {
-        String ua = uaString();
         for (Tab t : tabs) {
-            t.view.getSettings().setUserAgentString(ua);
+            applyUaForUrl(t.view, t.view.getUrl());
             t.view.reload();
         }
     }
