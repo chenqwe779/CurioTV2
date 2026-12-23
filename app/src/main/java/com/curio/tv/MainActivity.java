@@ -99,6 +99,33 @@ public class MainActivity extends AppCompatActivity {
     private static final String UA_SAFARI =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
                     + "(KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+    /**
+     * 电视上的系统 WebView 内核很老（实测 TCL 电视系统 WebView 是 Chromium 83）。
+     * iCloud 的启动脚本除了看 UA，还会无条件检查 String.prototype.replaceAll（Chrome 85 才有）
+     * 和 Promise.any：缺任何一个，不管 UA 报什么都会跳「浏览器不受支持」。
+     * 所以 Apple 域名文档一开始加载就先补上这两个接口。
+     */
+    private static final String APPLE_POLYFILL =
+            "(function(){try{"
+            + "if(!String.prototype.replaceAll){"
+            + "String.prototype.replaceAll=function(search,repl){"
+            + "var str=String(this);"
+            + "if(search instanceof RegExp){"
+            + "if(!search.global)throw new TypeError('replaceAll must be called with a global RegExp');"
+            + "return str.replace(search,repl);}"
+            + "var s=String(search);"
+            + "if(s===''){var o='',i;"
+            + "if(typeof repl==='function'){for(i=0;i<str.length;i++)o+=repl('',i,str)+str.charAt(i);return o+repl('',str.length,str);}"
+            + "var r=String(repl);for(i=0;i<str.length;i++)o+=r+str.charAt(i);return o+r;}"
+            + "var esc='';for(var k=0;k<s.length;k++){var c=s.charAt(k);esc+=('\\\\^$.|?*+()[]{}/'.indexOf(c)>=0?'\\\\'+c:c);}"
+            + "return str.replace(new RegExp(esc,'g'),repl);};}"
+            + "if(!Promise.any){Promise.any=function(it){return new Promise(function(res,rej){"
+            + "var arr;try{arr=Array.from?Array.from(it):Array.prototype.slice.call(it);}catch(e){arr=[];}"
+            + "var n=arr.length,errs=new Array(n);if(!n){var er=new Error('All promises were rejected');er.name='AggregateError';er.errors=[];rej(er);return;}"
+            + "arr.forEach(function(p,i){Promise.resolve(p).then(res,function(e){errs[i]=e;if(--n===0){var e2=new Error('All promises were rejected');e2.name='AggregateError';e2.errors=errs;rej(e2);}});});});};}"
+            + "window.__curioPoly=(String.prototype.replaceAll?1:0)+(Promise.any?2:0);"
+            + "console.log('CurioPoly ready '+window.__curioPoly+' ua='+navigator.userAgent);"
+            + "}catch(e){console.log('CurioPoly error '+e);}})();";
 
     private static final int REQ_VPN = 77;
     private static final int REQ_VOICE = 78;
@@ -716,12 +743,15 @@ public class MainActivity extends AppCompatActivity {
                     return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", null,
                             new ByteArrayInputStream(new byte[0]));
                 }
+                WebResourceResponse pj = patchAppleJs(r.getUrl().toString());
+                if (pj != null) return pj;
                 return null;
             }
 
             @Override
             public void onPageStarted(WebView w, String url, Bitmap favicon) {
                 applyUaForUrl(w, url);
+                injectApplePolyfill(w, url);
             }
 
             @Override
@@ -775,6 +805,12 @@ public class MainActivity extends AppCompatActivity {
         });
 
         v.setWebChromeClient(new WebChromeClient() {            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+                if (m != null) Log.i("CurioConsole", m.message() + " @" + m.lineNumber() + " " + m.sourceId());
+                return false;
+            }
+
+            @Override
             public void onReceivedTitle(WebView w, String title) {
                 Tab owner = tabOf(w);
                 if (owner != null && title != null && !title.isEmpty()) {
@@ -922,8 +958,80 @@ public class MainActivity extends AppCompatActivity {
             String want = uaForUrl(url);
             if (!want.equals(v.getSettings().getUserAgentString())) {
                 v.getSettings().setUserAgentString(want);
+                if (isAppleWeb(url)) {
+                    Log.i("CurioUa", "host=" + Uri.parse(url).getHost() + " webviewMajor="
+                            + webviewMajor() + " ua=" + (UA_SAFARI.equals(want) ? "Safari" : "ChromeDesktop"));
+                }
             }
         } catch (Exception ignored) { }
+    }
+
+    /**
+     * 老 WebView（< 85，实测电视是 83）跑不了 iCloud 的启动检查，文档一开始加载就补接口。
+     * 同一页面内后续跳转/重定向会再次触发 onPageStarted，重复执行无害（已存在就跳过）。
+     */
+    private void injectApplePolyfill(WebView v, String url) {
+        if (v == null || !isAppleWeb(url)) return;
+        v.evaluateJavascript(APPLE_POLYFILL, new android.webkit.ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                Log.i("CurioPoly", "evaluated -> " + value);
+            }
+        });
+    }
+
+    private static final java.util.regex.Pattern POLY_ASSIGN = java.util.regex.Pattern.compile(
+            "([A-Za-z_$][A-Za-z0-9_$]*(?:\\[[^\\]\\[]+\\])*)\\?\\?=(new Map)([;,])");
+
+    /**
+     * Apple 登录 iframe（idmsa/idmsa 的 module-assets）里用到了 ??= 逻辑赋值（Chrome 85 才有）。
+     * 电视 WebView 83 解析到 "Unexpected token '='" 就整包拒执行，登录框只剩转圈。
+     * 只对老内核的 appleauth 脚本做最小改写：a ??= new Map -> (a ?? (a = new Map))。
+     * 改写失败或原样返回就交回 WebView 自己加载，不影响正常网络路径。
+     */
+    private WebResourceResponse patchAppleJs(String url) {
+        if (url == null || webviewMajor() >= 85) return null;
+        try {
+            Uri u = Uri.parse(url);
+            String h = u.getHost();
+            String path = u.getPath();
+            if (h == null || path == null) return null;
+            h = h.toLowerCase(Locale.US);
+            if (!(h.equals("apple.com") || h.endsWith(".apple.com")
+                    || h.equals("cdn-apple.com") || h.endsWith(".cdn-apple.com"))) return null;
+            if (!path.contains("/appleauth/") || !path.endsWith(".js")) return null;
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(12000);
+            c.setRequestProperty("User-Agent", UA_SAFARI);
+            c.setRequestProperty("Accept", "*/*");
+            c.setRequestProperty("Accept-Encoding", "identity");
+            int code = c.getResponseCode();
+            if (code != 200) { c.disconnect(); return null; }
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n, total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 8 * 1024 * 1024) { in.close(); c.disconnect(); return null; }
+                bo.write(buf, 0, n);
+            }
+            in.close();
+            c.disconnect();
+            String orig = new String(bo.toByteArray(), "UTF-8");
+            if (orig.indexOf("??=") < 0) return null;
+            java.util.regex.Matcher m = POLY_ASSIGN.matcher(orig);
+            if (!m.find()) { Log.i("CurioPatch", "unmatched ??= " + path); return null; }
+            String fixed = m.replaceAll("($1??($1=$2))$3");
+            if (fixed.indexOf("??=") >= 0) { Log.i("CurioPatch", "leftover ??= " + path); return null; }
+            Log.i("CurioPatch", "rewrote " + path + " len=" + orig.length());
+            return new WebResourceResponse("application/javascript", "utf-8", 200, "OK", null,
+                    new ByteArrayInputStream(fixed.getBytes("UTF-8")));
+        } catch (Throwable t) {
+            Log.i("CurioPatch", "fail " + url + " " + t);
+            return null;
+        }
     }
 
     private boolean routeInApp(String url) {
